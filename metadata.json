@@ -1,0 +1,6 @@
+{
+  "name": "FikraLab",
+  "description": "Modern desktop-first micro-tools suite featuring a multi-currency Devis and Quote builder, client directory, and workspace administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

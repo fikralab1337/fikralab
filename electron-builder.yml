@@ -1,0 +1,64 @@
+appId: com.fikralab.desktop
+productName: FikraLab
+copyright: Copyright © 2026 FikraLab
+asar: true
+publish:
+  provider: github
+  owner: fikralab1337
+  repo: fikralab
+  releaseType: release
+directories:
+  output: release
+files:
+  - dist/**/*
+  - '!dist/assets/aistudio/**/*'
+  - dist-electron/**/*
+  - public/images/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: public/images/appicon.png
+  artifactName: ${productName}-Setup-Windows-${arch}.${ext}
+nsis:
+  artifactName: ${productName}-Setup-Windows-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: FikraLab
+portable:
+  artifactName: ${productName}-Portable-Windows-${arch}.${ext}
+# macOS release build is on standby / disabled for now; focus on Windows & Linux releases.
+# mac:
+#   target:
+#     - dmg
+#   category: public.app-category.productivity
+#   icon: public/images/appicon.png
+#   artifactName: ${productName}-macOS-${arch}.${ext}
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Office
+  icon: public/images/appicon.png
+  syncDesktopName: true
+  maintainer: FikraLab <fikralab1337@gmail.com>
+  synopsis: FikraLab Desktop Workspace
+  description: Offline-first micro-tools workspace for PDFs, images, QR codes, developer utilities, resumes, and invoicing.
+  artifactName: ${productName}-Linux-${arch}.${ext}
+deb:
+  artifactName: ${productName}-Linux-${arch}.${ext}
+  compression: gz
+appImage:
+  artifactName: ${productName}-Linux-${arch}.${ext}

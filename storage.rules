@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedOwner(userId) {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isAllowedAttachmentType() {
+      return request.resource.contentType != null && (
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'text/plain' ||
+        request.resource.contentType == 'text/csv' ||
+        request.resource.contentType == 'application/msword' ||
+        request.resource.contentType == 'application/vnd.ms-excel' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+        request.resource.contentType.matches('image/(png|jpeg|webp|gif)')
+      );
+    }
+
+    function isAllowedBrandingImageType() {
+      return request.resource.contentType != null
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)');
+    }
+
+    match /users/{userId}/quotes/{quoteId}/attachments/{fileName} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource != null
+        && request.resource.size <= 10 * 1024 * 1024
+        && isAllowedAttachmentType();
+    }
+
+    match /users/{userId}/branding/{fileName} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && isAllowedBrandingImageType();
+    }
+  }
+}

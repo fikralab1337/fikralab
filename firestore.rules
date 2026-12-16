@@ -1,0 +1,1018 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'fikralab1337@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll(['language', 'theme', 'currency'])
+        && prefs.keys().hasOnly([
+          'language',
+          'theme',
+          'currency',
+          'defaultSellerName',
+          'defaultSellerDetails',
+          'defaultTaxRate',
+          'defaultTerms'
+        ])
+        && prefs.language in ['en', 'fr', 'es', 'ar']
+        && prefs.theme in ['light', 'dark']
+        && prefs.currency in ['MAD', 'USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AED', 'SAR']
+        && (!('defaultSellerName' in prefs) || (prefs.defaultSellerName is string && prefs.defaultSellerName.size() <= 160))
+        && (!('defaultSellerDetails' in prefs) || (prefs.defaultSellerDetails is string && prefs.defaultSellerDetails.size() <= 500))
+        && (!('defaultTaxRate' in prefs) || (prefs.defaultTaxRate is number && prefs.defaultTaxRate >= 0 && prefs.defaultTaxRate <= 100))
+        && (!('defaultTerms' in prefs) || (prefs.defaultTerms is string && prefs.defaultTerms.size() <= 4000));
+    }
+
+    function isValidToolUsageMap(usage) {
+      return usage is map
+        && usage.keys().size() <= 16
+        && usage.keys().hasOnly([
+          'dashboard',
+          'quote-builder',
+          'cv-builder',
+          'qr-studio',
+          'image-studio',
+          'media-downloader',
+          'pdf-studio',
+          'security-studio',
+          'developer-studio',
+          'clients',
+          'settings',
+          'admin'
+        ])
+        && (!('dashboard' in usage) || (usage['dashboard'] is number && usage['dashboard'] >= 0 && usage['dashboard'] <= 10000000))
+        && (!('quote-builder' in usage) || (usage['quote-builder'] is number && usage['quote-builder'] >= 0 && usage['quote-builder'] <= 10000000))
+        && (!('cv-builder' in usage) || (usage['cv-builder'] is number && usage['cv-builder'] >= 0 && usage['cv-builder'] <= 10000000))
+        && (!('qr-studio' in usage) || (usage['qr-studio'] is number && usage['qr-studio'] >= 0 && usage['qr-studio'] <= 10000000))
+        && (!('image-studio' in usage) || (usage['image-studio'] is number && usage['image-studio'] >= 0 && usage['image-studio'] <= 10000000))
+        && (!('media-downloader' in usage) || (usage['media-downloader'] is number && usage['media-downloader'] >= 0 && usage['media-downloader'] <= 10000000))
+        && (!('pdf-studio' in usage) || (usage['pdf-studio'] is number && usage['pdf-studio'] >= 0 && usage['pdf-studio'] <= 10000000))
+        && (!('security-studio' in usage) || (usage['security-studio'] is number && usage['security-studio'] >= 0 && usage['security-studio'] <= 10000000))
+        && (!('developer-studio' in usage) || (usage['developer-studio'] is number && usage['developer-studio'] >= 0 && usage['developer-studio'] <= 10000000))
+        && (!('clients' in usage) || (usage['clients'] is number && usage['clients'] >= 0 && usage['clients'] <= 10000000))
+        && (!('settings' in usage) || (usage['settings'] is number && usage['settings'] >= 0 && usage['settings'] <= 10000000))
+        && (!('admin' in usage) || (usage['admin'] is number && usage['admin'] >= 0 && usage['admin'] <= 10000000));
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'disabled',
+          'preferences',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'disabled',
+          'preferences',
+          'lastPlatform',
+          'isOnline',
+          'lastSeenAt',
+          'loginCount',
+          'lastToolId',
+          'toolUsage',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.role in ['user', 'admin']
+        && data.disabled is bool
+        && isValidPreferences(data.preferences)
+        && (!('lastPlatform' in data) || data.lastPlatform in ['web', 'desktop'])
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
+        && (!('loginCount' in data) || (data.loginCount is number && data.loginCount >= 0 && data.loginCount <= 10000000))
+        && (!('lastToolId' in data) || (data.lastToolId is string && data.lastToolId.size() <= 64))
+        && (!('toolUsage' in data) || isValidToolUsageMap(data.toolUsage))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('lastLoginAt' in data) || data.lastLoginAt is timestamp);
+    }
+
+    function isValidTool(data, toolId) {
+      return data.keys().hasAll(['id', 'key', 'category', 'status', 'visible', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'key', 'category', 'status', 'visible', 'sortOrder', 'updatedAt', 'updatedBy'])
+        && data.id is string && data.id == toolId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 64
+        && data.category in ['documents', 'finance', 'media', 'utilities']
+        && data.status in ['active', 'coming_soon', 'deactivated']
+        && data.visible is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.updatedAt is timestamp
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidMaintenanceConfig(data) {
+      return data.keys().hasAll(['enabled', 'countdownEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'title', 'message', 'countdownEnabled', 'endsAt', 'updatedAt', 'updatedBy'])
+        && data.enabled is bool
+        && data.countdownEnabled is bool
+        && (!('title' in data) || (data.title is string && data.title.size() <= 160))
+        && (!('message' in data) || (data.message is string && data.message.size() <= 1000))
+        && (!('endsAt' in data) || data.endsAt == null || (data.endsAt is string && data.endsAt.size() <= 40))
+        && data.updatedAt is timestamp
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'company',
+          'email',
+          'phone',
+          'taxId',
+          'billingAddress',
+          'shippingAddress',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && (!('company' in data) || (data.company is string && data.company.size() <= 160))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 60))
+        && (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 80))
+        && (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 600))
+        && (!('shippingAddress' in data) || (data.shippingAddress is string && data.shippingAddress.size() <= 600))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryItem(data) {
+      return data.keys().hasAll(['ownerId', 'details', 'unitPrice', 'taxRate', 'taxMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'details',
+          'description',
+          'unit',
+          'unitPrice',
+          'taxRate',
+          'taxMode',
+          'defaultQuantity',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 200
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('unit' in data) || (data.unit is string && data.unit.size() <= 32))
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100
+        && data.taxMode in ['exclusive', 'inclusive']
+        && (!('defaultQuantity' in data) || (data.defaultQuantity is number && data.defaultQuantity > 0 && data.defaultQuantity <= 1000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuote(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'quoteNumber',
+          'status',
+          'quoteDate',
+          'clientName',
+          'currency',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'attachments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'quoteNumber',
+          'referenceNumber',
+          'status',
+          'quoteDate',
+          'expirationDate',
+          'sellerName',
+          'sellerDetails',
+          'projectName',
+          'clientId',
+          'clientName',
+          'billingAddress',
+          'shippingAddress',
+          'currency',
+          'companyLogoUrl',
+          'companyLogoPath',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'adjustmentLabel',
+          'discountAmount',
+          'adjustmentAmount',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'termsAndConditions',
+          'notes',
+          'attachments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.quoteNumber is string && data.quoteNumber.size() >= 1 && data.quoteNumber.size() <= 64
+        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 64))
+        && data.status in ['draft', 'sent', 'accepted', 'declined', 'expired']
+        && data.quoteDate is string && data.quoteDate.size() >= 8 && data.quoteDate.size() <= 20
+        && (!('expirationDate' in data) || (data.expirationDate is string && data.expirationDate.size() <= 20))
+        && (!('sellerName' in data) || (data.sellerName is string && data.sellerName.size() <= 160))
+        && (!('sellerDetails' in data) || (data.sellerDetails is string && data.sellerDetails.size() <= 500))
+        && (!('projectName' in data) || (data.projectName is string && data.projectName.size() <= 200))
+        && (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128))
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160
+        && (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 600))
+        && (!('shippingAddress' in data) || (data.shippingAddress is string && data.shippingAddress.size() <= 600))
+        && data.currency in ['MAD', 'USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AED', 'SAR']
+        && (!('companyLogoUrl' in data) || (data.companyLogoUrl is string && data.companyLogoUrl.size() <= 300000))
+        && (!('companyLogoPath' in data) || (data.companyLogoPath is string && data.companyLogoPath.size() <= 300))
+        && data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map)
+        && data.discountType in ['fixed', 'percent']
+        && data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 1000000000
+        && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 1000000000
+        && data.adjustmentType in ['fixed', 'percent']
+        && data.adjustmentValue is number && data.adjustmentValue >= -1000000000 && data.adjustmentValue <= 1000000000
+        && (!('adjustmentLabel' in data) || (data.adjustmentLabel is string && data.adjustmentLabel.size() <= 80))
+        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0))
+        && (!('adjustmentAmount' in data) || data.adjustmentAmount is number)
+        && data.subtotal is number && data.subtotal >= 0
+        && data.taxTotal is number && data.taxTotal >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && (!('termsAndConditions' in data) || (data.termsAndConditions is string && data.termsAndConditions.size() <= 4000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.attachments is list && data.attachments.size() <= 3 && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'invoiceNumber',
+          'status',
+          'invoiceDate',
+          'clientName',
+          'currency',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'amountPaid',
+          'balanceDue',
+          'attachments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'invoiceNumber',
+          'referenceNumber',
+          'sourceQuoteId',
+          'sourceQuoteNumber',
+          'status',
+          'invoiceDate',
+          'dueDate',
+          'sellerName',
+          'sellerDetails',
+          'projectName',
+          'clientId',
+          'clientName',
+          'billingAddress',
+          'shippingAddress',
+          'currency',
+          'companyLogoUrl',
+          'companyLogoPath',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'adjustmentLabel',
+          'discountAmount',
+          'adjustmentAmount',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'amountPaid',
+          'balanceDue',
+          'termsAndConditions',
+          'notes',
+          'attachments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64
+        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 64))
+        && (!('sourceQuoteId' in data) || (data.sourceQuoteId is string && data.sourceQuoteId.size() <= 128))
+        && (!('sourceQuoteNumber' in data) || (data.sourceQuoteNumber is string && data.sourceQuoteNumber.size() <= 64))
+        && data.status in ['draft', 'sent', 'partially_paid', 'paid', 'overdue', 'void']
+        && data.invoiceDate is string && data.invoiceDate.size() >= 8 && data.invoiceDate.size() <= 20
+        && (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 20))
+        && (!('sellerName' in data) || (data.sellerName is string && data.sellerName.size() <= 160))
+        && (!('sellerDetails' in data) || (data.sellerDetails is string && data.sellerDetails.size() <= 500))
+        && (!('projectName' in data) || (data.projectName is string && data.projectName.size() <= 200))
+        && (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128))
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160
+        && (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 600))
+        && (!('shippingAddress' in data) || (data.shippingAddress is string && data.shippingAddress.size() <= 600))
+        && data.currency in ['MAD', 'USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AED', 'SAR']
+        && (!('companyLogoUrl' in data) || (data.companyLogoUrl is string && data.companyLogoUrl.size() <= 300000))
+        && (!('companyLogoPath' in data) || (data.companyLogoPath is string && data.companyLogoPath.size() <= 300))
+        && data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map)
+        && data.discountType in ['fixed', 'percent']
+        && data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 1000000000
+        && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 1000000000
+        && data.adjustmentType in ['fixed', 'percent']
+        && data.adjustmentValue is number && data.adjustmentValue >= -1000000000 && data.adjustmentValue <= 1000000000
+        && (!('adjustmentLabel' in data) || (data.adjustmentLabel is string && data.adjustmentLabel.size() <= 80))
+        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0))
+        && (!('adjustmentAmount' in data) || data.adjustmentAmount is number)
+        && data.subtotal is number && data.subtotal >= 0
+        && data.taxTotal is number && data.taxTotal >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 1000000000
+        && data.balanceDue is number && data.balanceDue >= 0 && data.balanceDue <= 1000000000
+        && (!('termsAndConditions' in data) || (data.termsAndConditions is string && data.termsAndConditions.size() <= 4000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.attachments is list && data.attachments.size() <= 3 && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'paymentNumber',
+          'invoiceId',
+          'invoiceNumber',
+          'clientName',
+          'paymentDate',
+          'amount',
+          'currency',
+          'method',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'paymentNumber',
+          'invoiceId',
+          'invoiceNumber',
+          'clientId',
+          'clientName',
+          'paymentDate',
+          'amount',
+          'currency',
+          'method',
+          'reference',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.paymentNumber is string && data.paymentNumber.size() >= 1 && data.paymentNumber.size() <= 64
+        && data.invoiceId is string && isValidId(data.invoiceId)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64
+        && (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128))
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160
+        && data.paymentDate is string && data.paymentDate.size() >= 8 && data.paymentDate.size() <= 20
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.currency in ['MAD', 'USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AED', 'SAR']
+        && data.method in ['bank_transfer', 'cash', 'check', 'card', 'other']
+        && (!('reference' in data) || (data.reference is string && data.reference.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDynamicQr(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'type',
+          'active',
+          'editableTracking',
+          'dynamicBaseUrl',
+          'fields',
+          'colors',
+          'logo',
+          'design',
+          'sizePx',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'type',
+          'active',
+          'editableTracking',
+          'dynamicBaseUrl',
+          'fields',
+          'colors',
+          'logo',
+          'design',
+          'sizePx',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.type in [
+          'url',
+          'text',
+          'email',
+          'phone',
+          'sms',
+          'vcard',
+          'mecard',
+          'location',
+          'facebook',
+          'twitter',
+          'youtube',
+          'wifi',
+          'event',
+          'bitcoin',
+          'mp3',
+          'video',
+          'pdf',
+          'social',
+          'appstore',
+          'gallery',
+          'rating',
+          'feedback'
+        ]
+        && data.active is bool
+        && data.editableTracking is bool
+        && data.dynamicBaseUrl is string && data.dynamicBaseUrl.size() <= 300
+        && data.fields is map && data.fields.keys().size() <= 120
+        && (!('socialCustomLinks' in data.fields) || (data.fields.socialCustomLinks is list && data.fields.socialCustomLinks.size() <= 15 && (data.fields.socialCustomLinks.size() == 0 || data.fields.socialCustomLinks[0] is map)))
+        && data.colors is map && data.colors.keys().size() <= 16
+        && data.logo is map
+        && data.logo.keys().hasAll(['src', 'removeBackground', 'sizePercent'])
+        && data.logo.keys().hasOnly(['src', 'presetId', 'removeBackground', 'sizePercent'])
+        && data.logo.src is string && data.logo.src.size() <= 250000
+        && (!('presetId' in data.logo) || data.logo.presetId == null || (data.logo.presetId is string && data.logo.presetId.size() <= 64))
+        && data.logo.removeBackground is bool
+        && data.logo.sizePercent is number && data.logo.sizePercent >= 10 && data.logo.sizePercent <= 40
+        && data.design is map && data.design.keys().size() <= 12
+        && data.sizePx is number && data.sizePx >= 200 && data.sizePx <= 2400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFactoringDeal(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dealRef',
+          'title',
+          'debtorName',
+          'currency',
+          'status',
+          'recourseType',
+          'feeModel',
+          'invoiceAmount',
+          'advanceRatePct',
+          'feeRatePct',
+          'feePeriodDays',
+          'originationFeePct',
+          'wireFee',
+          'nonRecourseSpreadPct',
+          'includeTaxOnFees',
+          'feeTaxRatePct',
+          'issueDate',
+          'maturityDate',
+          'tenorDays',
+          'sourceInvoiceIds',
+          'advanceAmount',
+          'reserveAmount',
+          'discountFee',
+          'originationFee',
+          'creditProtectionFee',
+          'feeTaxAmount',
+          'totalFees',
+          'netUpfrontCash',
+          'reserveReleased',
+          'totalNetProceeds',
+          'effectiveCostPct',
+          'impliedAprPct',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dealRef',
+          'title',
+          'debtorName',
+          'factorName',
+          'currency',
+          'status',
+          'recourseType',
+          'feeModel',
+          'invoiceAmount',
+          'advanceRatePct',
+          'feeRatePct',
+          'feePeriodDays',
+          'originationFeePct',
+          'wireFee',
+          'nonRecourseSpreadPct',
+          'includeTaxOnFees',
+          'feeTaxRatePct',
+          'issueDate',
+          'maturityDate',
+          'tenorDays',
+          'sourceInvoiceIds',
+          'advanceAmount',
+          'reserveAmount',
+          'discountFee',
+          'originationFee',
+          'creditProtectionFee',
+          'feeTaxAmount',
+          'totalFees',
+          'netUpfrontCash',
+          'reserveReleased',
+          'totalNetProceeds',
+          'effectiveCostPct',
+          'impliedAprPct',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.dealRef is string && data.dealRef.size() >= 1 && data.dealRef.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.debtorName is string && data.debtorName.size() >= 1 && data.debtorName.size() <= 160
+        && (!('factorName' in data) || (data.factorName is string && data.factorName.size() <= 160))
+        && data.currency in ['MAD', 'USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AED', 'SAR']
+        && data.status in ['simulated', 'funded', 'settled', 'defaulted']
+        && data.recourseType in ['with_recourse', 'non_recourse']
+        && data.feeModel in ['per_period', 'annual_apr']
+        && data.invoiceAmount is number && data.invoiceAmount >= 0 && data.invoiceAmount <= 1000000000
+        && data.advanceRatePct is number && data.advanceRatePct >= 10 && data.advanceRatePct <= 98
+        && data.feeRatePct is number && data.feeRatePct >= 0 && data.feeRatePct <= 50
+        && data.feePeriodDays is number && data.feePeriodDays >= 1 && data.feePeriodDays <= 365
+        && data.originationFeePct is number && data.originationFeePct >= 0 && data.originationFeePct <= 20
+        && data.wireFee is number && data.wireFee >= 0 && data.wireFee <= 1000000
+        && data.nonRecourseSpreadPct is number && data.nonRecourseSpreadPct >= 0 && data.nonRecourseSpreadPct <= 25
+        && data.includeTaxOnFees is bool
+        && data.feeTaxRatePct is number && data.feeTaxRatePct >= 0 && data.feeTaxRatePct <= 50
+        && data.issueDate is string && data.issueDate.size() >= 8 && data.issueDate.size() <= 20
+        && data.maturityDate is string && data.maturityDate.size() >= 8 && data.maturityDate.size() <= 20
+        && data.tenorDays is number && data.tenorDays >= 1 && data.tenorDays <= 3650
+        && data.sourceInvoiceIds is list && data.sourceInvoiceIds.size() <= 20
+        && (data.sourceInvoiceIds.size() == 0 || (data.sourceInvoiceIds[0] is string && data.sourceInvoiceIds[0].size() <= 64))
+        && data.advanceAmount is number && data.advanceAmount >= 0
+        && data.reserveAmount is number && data.reserveAmount >= 0
+        && data.discountFee is number && data.discountFee >= 0
+        && data.originationFee is number && data.originationFee >= 0
+        && data.creditProtectionFee is number && data.creditProtectionFee >= 0
+        && data.feeTaxAmount is number && data.feeTaxAmount >= 0
+        && data.totalFees is number && data.totalFees >= 0
+        && data.netUpfrontCash is number && data.netUpfrontCash >= 0
+        && data.reserveReleased is number && data.reserveReleased >= 0
+        && data.totalNetProceeds is number && data.totalNetProceeds >= 0
+        && data.effectiveCostPct is number && data.effectiveCostPct >= 0 && data.effectiveCostPct <= 100
+        && data.impliedAprPct is number && data.impliedAprPct >= 0 && data.impliedAprPct <= 10000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().disabled == false
+        && (incoming().role == 'user' || (incoming().role == 'admin' && request.auth.token.email == 'fikralab1337@gmail.com'));
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().disabled == existing().disabled
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'preferences',
+              'lastPlatform',
+              'isOnline',
+              'lastSeenAt',
+              'loginCount',
+              'lastToolId',
+              'toolUsage',
+              'updatedAt',
+              'lastLoginAt'
+            ]))
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'disabled', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && incoming().keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && incoming().uid == userId
+        && incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 200
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && (
+        (isAdmin() && userId != request.auth.uid) ||
+        (isVerified() && isOwner(userId))
+      );
+    }
+
+    match /tools/{toolId} {
+      allow get: if isSignedIn() && isValidId(toolId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin()
+        && isValidId(toolId)
+        && isValidTool(incoming(), toolId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(toolId)
+        && isValidTool(incoming(), toolId)
+        && incoming().id == existing().id
+        && incoming().key == existing().key
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'status', 'visible', 'sortOrder', 'updatedAt', 'updatedBy']);
+      allow delete: if isAdmin() && isValidId(toolId);
+    }
+
+    match /systemConfig/{docId} {
+      allow get: if docId == 'maintenance';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && docId == 'maintenance'
+        && isValidMaintenanceConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(clientId)
+        && existing().ownerId == request.auth.uid
+        && isValidClient(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'company',
+          'email',
+          'phone',
+          'taxId',
+          'billingAddress',
+          'shippingAddress',
+          'notes',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /itemLibrary/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidLibraryItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && existing().ownerId == request.auth.uid
+        && isValidLibraryItem(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'details',
+          'description',
+          'unit',
+          'unitPrice',
+          'taxRate',
+          'taxMode',
+          'defaultQuantity',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /quotes/{quoteId} {
+      allow get: if isSignedIn() && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(quoteId)
+        && isValidQuote(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(quoteId)
+        && existing().ownerId == request.auth.uid
+        && isValidQuote(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'quoteNumber',
+          'referenceNumber',
+          'status',
+          'quoteDate',
+          'expirationDate',
+          'sellerName',
+          'sellerDetails',
+          'projectName',
+          'clientId',
+          'clientName',
+          'billingAddress',
+          'shippingAddress',
+          'currency',
+          'companyLogoUrl',
+          'companyLogoPath',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'adjustmentLabel',
+          'discountAmount',
+          'adjustmentAmount',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'termsAndConditions',
+          'notes',
+          'attachments',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(invoiceId)
+        && existing().ownerId == request.auth.uid
+        && isValidInvoice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'invoiceNumber',
+          'referenceNumber',
+          'sourceQuoteId',
+          'sourceQuoteNumber',
+          'status',
+          'invoiceDate',
+          'dueDate',
+          'sellerName',
+          'sellerDetails',
+          'projectName',
+          'clientId',
+          'clientName',
+          'billingAddress',
+          'shippingAddress',
+          'currency',
+          'companyLogoUrl',
+          'companyLogoPath',
+          'items',
+          'discountType',
+          'discountValue',
+          'shippingFee',
+          'adjustmentType',
+          'adjustmentValue',
+          'adjustmentLabel',
+          'discountAmount',
+          'adjustmentAmount',
+          'subtotal',
+          'taxTotal',
+          'grandTotal',
+          'amountPaid',
+          'balanceDue',
+          'termsAndConditions',
+          'notes',
+          'attachments',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(paymentId)
+        && existing().ownerId == request.auth.uid
+        && isValidPayment(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'paymentNumber',
+          'invoiceNumber',
+          'clientId',
+          'clientName',
+          'paymentDate',
+          'amount',
+          'currency',
+          'method',
+          'reference',
+          'notes',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /dynamicQrs/{qrId} {
+      allow get: if isValidId(qrId) && (existing().active == true || isOwner(existing().ownerId));
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(qrId)
+        && isValidDynamicQr(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(qrId)
+        && existing().ownerId == request.auth.uid
+        && isValidDynamicQr(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'type',
+          'active',
+          'editableTracking',
+          'dynamicBaseUrl',
+          'fields',
+          'colors',
+          'logo',
+          'design',
+          'sizePx',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(qrId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /factoringDeals/{dealId} {
+      allow get: if isSignedIn() && isValidId(dealId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(dealId)
+        && isValidFactoringDeal(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(dealId)
+        && existing().ownerId == request.auth.uid
+        && isValidFactoringDeal(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dealRef',
+          'title',
+          'debtorName',
+          'factorName',
+          'currency',
+          'status',
+          'recourseType',
+          'feeModel',
+          'invoiceAmount',
+          'advanceRatePct',
+          'feeRatePct',
+          'feePeriodDays',
+          'originationFeePct',
+          'wireFee',
+          'nonRecourseSpreadPct',
+          'includeTaxOnFees',
+          'feeTaxRatePct',
+          'issueDate',
+          'maturityDate',
+          'tenorDays',
+          'sourceInvoiceIds',
+          'advanceAmount',
+          'reserveAmount',
+          'discountFee',
+          'originationFee',
+          'creditProtectionFee',
+          'feeTaxAmount',
+          'totalFees',
+          'netUpfrontCash',
+          'reserveReleased',
+          'totalNetProceeds',
+          'effectiveCostPct',
+          'impliedAprPct',
+          'notes',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(dealId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
