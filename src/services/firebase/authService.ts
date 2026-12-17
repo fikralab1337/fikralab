@@ -23,6 +23,11 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import {
+  isOfficialGmailAddress,
+  normalizeEmailAddress,
+  validateAuthenticatedAccountEligibility,
+} from '../../core/emailPolicy';
 import { getDesktopBridge, isElectronRuntime } from '../../core/platform';
 import {
   ADMIN_EMAIL,
@@ -56,8 +61,35 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 };
 
 const WEB_LAST_SESSION_KEY = 'fikralab.lastSession.v1';
+const SAFE_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+let verificationHandshakeDepth = 0;
+
+export function isVerificationHandshakeActive(): boolean {
+  return verificationHandshakeDepth > 0;
+}
+
+function sanitizeCachedOfflineProfile(raw: unknown): UserProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as UserProfile;
+  if (typeof parsed.uid !== 'string' || !SAFE_UID_REGEX.test(parsed.uid)) return null;
+  if (typeof parsed.email !== 'string' || !parsed.email.trim()) return null;
+  if (parsed.disabled === true) return null;
+  if (parsed.emailVerified === false) return null;
+  if (parsed.authProvider === 'password' && !isOfficialGmailAddress(parsed.email)) {
+    return null;
+  }
+  return {
+    ...parsed,
+    preferences: sanitizePreferences(parsed.preferences),
+  };
+}
 
 async function persistDesktopSession(profile: UserProfile | null): Promise<void> {
+  if (profile && (profile.emailVerified === false || profile.disabled)) {
+    profile = null;
+  }
+
   if (typeof localStorage !== 'undefined') {
     try {
       if (profile) {
@@ -80,17 +112,30 @@ async function persistDesktopSession(profile: UserProfile | null): Promise<void>
   }
 }
 
+export async function clearUnverifiedSessionState(): Promise<void> {
+  setActiveOfflineUid(null);
+  await persistDesktopSession(null);
+}
+
+export async function signOutUnverifiedUser(): Promise<void> {
+  await clearUnverifiedSessionState();
+  try {
+    await firebaseSignOut(auth);
+  } catch {
+    // ignore sign-out error
+  }
+}
+
 export async function getDesktopOfflineSession(): Promise<UserProfile | null> {
   const bridge = getDesktopBridge();
   if (bridge?.getOfflineSession) {
     try {
       const raw = await bridge.getOfflineSession();
-      if (raw && typeof raw === 'object' && typeof (raw as UserProfile).uid === 'string') {
-        const parsed = raw as UserProfile;
-        return {
-          ...parsed,
-          preferences: sanitizePreferences(parsed.preferences),
-        };
+      if (raw) {
+        const sanitized = sanitizeCachedOfflineProfile(raw);
+        if (sanitized) return sanitized;
+        await persistDesktopSession(null);
+        return null;
       }
     } catch {
       // fall through to localStorage fallback
@@ -101,13 +146,10 @@ export async function getDesktopOfflineSession(): Promise<UserProfile | null> {
     try {
       const raw = localStorage.getItem(WEB_LAST_SESSION_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as UserProfile;
-        if (parsed && typeof parsed.uid === 'string') {
-          return {
-            ...parsed,
-            preferences: sanitizePreferences(parsed.preferences),
-          };
-        }
+        const parsed = JSON.parse(raw) as unknown;
+        const sanitized = sanitizeCachedOfflineProfile(parsed);
+        if (sanitized) return sanitized;
+        await persistDesktopSession(null);
       }
     } catch {
       // ignore parse failure
@@ -116,64 +158,192 @@ export async function getDesktopOfflineSession(): Promise<UserProfile | null> {
   return null;
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const bridge = getDesktopBridge();
-  if (bridge) {
-    const desktopResult = await bridge.signInWithGoogle();
-    if (!desktopResult.ok || !desktopResult.idToken) {
-      const err = new Error(desktopResult.error || 'Desktop Google sign-in failed.') as Error & {
-        code?: string;
-      };
-      if (desktopResult.code === 'desktop-oauth-unconfigured') {
-        err.code = 'auth/desktop-oauth-unconfigured';
-      } else if (desktopResult.code === 'oauth-canceled') {
-        err.code = 'auth/popup-closed-by-user';
-      }
-      throw err;
-    }
-    const credential = GoogleAuthProvider.credential(
-      desktopResult.idToken,
-      desktopResult.accessToken
-    );
-    const result = await signInWithCredential(auth, credential);
-    return result.user;
+function mapDesktopOAuthError(
+  desktopResult: { code?: string; error?: string },
+  fallbackMessage: string
+): Error & { code?: string } {
+  const err = new Error(desktopResult.error || fallbackMessage) as Error & {
+    code?: string;
+  };
+  switch (desktopResult.code) {
+    case 'desktop-oauth-unconfigured':
+      err.code = 'auth/desktop-oauth-unconfigured';
+      break;
+    case 'desktop-oauth-invalid-config':
+      err.code = 'auth/desktop-oauth-invalid-config';
+      break;
+    case 'oauth-canceled':
+      err.code = 'auth/desktop-oauth-canceled';
+      break;
+    case 'oauth-timeout':
+      err.code = 'auth/desktop-oauth-timeout';
+      break;
+    case 'oauth-in-progress':
+      err.code = 'auth/desktop-oauth-in-progress';
+      break;
+    case 'oauth-network-error':
+      err.code = 'auth/network-request-failed';
+      break;
+    case 'oauth-access-blocked':
+      err.code = 'auth/desktop-oauth-blocked';
+      break;
+    case 'oauth-email-unverified':
+      err.code = 'auth/email-not-verified';
+      break;
+    default:
+      err.code = 'auth/desktop-oauth-failed';
+      break;
   }
+  return err;
+}
 
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  return result.user;
+export async function signInWithGoogle(): Promise<User> {
+  verificationHandshakeDepth += 1;
+  try {
+    const bridge = getDesktopBridge();
+    let user: User;
+    if (bridge) {
+      const desktopResult = await bridge.signInWithGoogle();
+      if (!desktopResult.ok || !desktopResult.idToken) {
+        throw mapDesktopOAuthError(desktopResult, 'Desktop Google sign-in failed.');
+      }
+      const credential = GoogleAuthProvider.credential(
+        desktopResult.idToken,
+        desktopResult.accessToken
+      );
+      const result = await signInWithCredential(auth, credential);
+      user = result.user;
+    } else {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      user = result.user;
+    }
+
+    if (!user.emailVerified) {
+      await user.reload().catch(() => undefined);
+    }
+    const activeUser = auth.currentUser ?? user;
+    const eligibility = validateAuthenticatedAccountEligibility(activeUser);
+    if (!eligibility.ok) {
+      await signOutUnverifiedUser();
+      throw createAuthPolicyError(
+        eligibility.reason === 'gmail-only' ? 'auth/gmail-only-required' : 'auth/email-not-verified',
+        eligibility.reason === 'gmail-only'
+          ? 'Only official @gmail.com email addresses are allowed.'
+          : 'A verified email address is required to access FikraLab.'
+      );
+    }
+    await activeUser.getIdToken(true).catch(() => undefined);
+    return activeUser;
+  } finally {
+    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+  }
+}
+
+function createAuthPolicyError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {
-  const result = await signInWithEmailAndPassword(auth, email.trim(), password);
-  return result.user;
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!isOfficialGmailAddress(cleanEmail)) {
+    throw createAuthPolicyError(
+      'auth/gmail-only-required',
+      'Only official @gmail.com email addresses are allowed.'
+    );
+  }
+
+  verificationHandshakeDepth += 1;
+  try {
+    const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    await result.user.reload().catch(() => undefined);
+    const activeUser = auth.currentUser ?? result.user;
+
+    if (!isOfficialGmailAddress(activeUser.email ?? '')) {
+      await signOutUnverifiedUser();
+      throw createAuthPolicyError(
+        'auth/gmail-only-required',
+        'Only official @gmail.com email addresses are allowed.'
+      );
+    }
+
+    if (!activeUser.emailVerified) {
+      try {
+        await sendEmailVerification(activeUser);
+      } catch {
+        // ignore verification email throttle/offline errors
+      }
+      await signOutUnverifiedUser();
+      throw createAuthPolicyError(
+        'auth/email-not-verified',
+        'Please verify your Gmail address using the link we sent to your inbox before signing in.'
+      );
+    }
+
+    await activeUser.getIdToken(true).catch(() => undefined);
+    return activeUser;
+  } finally {
+    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+  }
+}
+
+export interface EmailSignUpResult {
+  verificationRequired: boolean;
+  email: string;
 }
 
 export async function signUpWithEmail(
   fullName: string,
   email: string,
   password: string
-): Promise<User> {
-  const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
-  const cleanName = fullName.trim().slice(0, 160);
-  if (cleanName) {
-    try {
-      await updateProfile(result.user, { displayName: cleanName });
-    } catch {
-      // ignore non-fatal display name update error
-    }
+): Promise<EmailSignUpResult> {
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!isOfficialGmailAddress(cleanEmail)) {
+    throw createAuthPolicyError(
+      'auth/gmail-only-required',
+      'Only official @gmail.com email addresses are allowed.'
+    );
   }
+
+  verificationHandshakeDepth += 1;
   try {
-    await sendEmailVerification(result.user);
-  } catch {
-    // ignore non-fatal verification email throttle/offline errors
+    const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    const cleanName = fullName.trim().slice(0, 160);
+    if (cleanName) {
+      try {
+        await updateProfile(result.user, { displayName: cleanName });
+      } catch {
+        // ignore non-fatal display name update error
+      }
+    }
+    try {
+      await sendEmailVerification(result.user);
+    } catch {
+      // ignore non-fatal verification email throttle/offline errors
+    } finally {
+      await signOutUnverifiedUser();
+    }
+    return {
+      verificationRequired: true,
+      email: cleanEmail,
+    };
+  } finally {
+    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
   }
-  return result.user;
 }
 
 export async function resetPasswordForEmail(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
+  const cleanEmail = normalizeEmailAddress(email);
+  if (!isOfficialGmailAddress(cleanEmail)) {
+    throw createAuthPolicyError(
+      'auth/gmail-only-required',
+      'Only official @gmail.com email addresses are allowed.'
+    );
+  }
+  await sendPasswordResetEmail(auth, cleanEmail);
 }
 
 export async function signOutUser(): Promise<void> {
@@ -247,15 +417,7 @@ export async function deleteCurrentUserAccount(options?: { password?: string }):
       if (bridge) {
         const desktopResult = await bridge.signInWithGoogle();
         if (!desktopResult.ok || !desktopResult.idToken) {
-          const err = new Error(desktopResult.error || 'Desktop Google verification failed.') as Error & {
-            code?: string;
-          };
-          if (desktopResult.code === 'desktop-oauth-unconfigured') {
-            err.code = 'auth/desktop-oauth-unconfigured';
-          } else if (desktopResult.code === 'oauth-canceled') {
-            err.code = 'auth/popup-closed-by-user';
-          }
-          throw err;
+          throw mapDesktopOAuthError(desktopResult, 'Desktop Google verification failed.');
         }
         const credential = GoogleAuthProvider.credential(
           desktopResult.idToken,
@@ -310,6 +472,7 @@ function mapTimestamp(val: unknown): string | undefined {
 
 function buildFallbackOfflineProfile(
   firebaseUser: User,
+  authProvider: 'google' | 'password',
   localPreferences?: Partial<UserPreferences>,
   cached?: UserProfile | null
 ): UserProfile {
@@ -322,6 +485,8 @@ function buildFallbackOfflineProfile(
       ...cached,
       displayName: firebaseUser.displayName || cached.displayName || firebaseUser.email || 'User',
       photoURL: firebaseUser.photoURL ?? cached.photoURL,
+      emailVerified: true,
+      authProvider,
       preferences: sanitizePreferences(cached.preferences ?? localPreferences),
     };
   }
@@ -333,6 +498,8 @@ function buildFallbackOfflineProfile(
     photoURL: firebaseUser.photoURL ?? undefined,
     role: isDesignatedAdmin ? 'admin' : 'user',
     disabled: false,
+    emailVerified: true,
+    authProvider,
     preferences: sanitizePreferences(localPreferences),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -343,6 +510,17 @@ export async function ensureUserProfile(
   firebaseUser: User,
   localPreferences?: Partial<UserPreferences>
 ): Promise<UserProfile> {
+  const eligibility = validateAuthenticatedAccountEligibility(firebaseUser);
+  if (!eligibility.ok) {
+    await clearUnverifiedSessionState();
+    throw createAuthPolicyError(
+      eligibility.reason === 'gmail-only' ? 'auth/gmail-only-required' : 'auth/email-not-verified',
+      eligibility.reason === 'gmail-only'
+        ? 'Only official @gmail.com email addresses are allowed.'
+        : 'Please verify your Gmail address before accessing your workspace.'
+    );
+  }
+
   await initOfflineVaultForUser(firebaseUser.uid);
 
   const cachedVaultProfile = getCachedUserProfile(firebaseUser.uid);
@@ -352,7 +530,12 @@ export async function ensureUserProfile(
     (desktopSession && desktopSession.uid === firebaseUser.uid ? desktopSession : null);
 
   if (!isBrowserOnline()) {
-    const offlineProfile = buildFallbackOfflineProfile(firebaseUser, localPreferences, matchingCached);
+    const offlineProfile = buildFallbackOfflineProfile(
+      firebaseUser,
+      eligibility.authProvider,
+      localPreferences,
+      matchingCached
+    );
     setCachedUserProfile(offlineProfile);
     await persistDesktopSession(offlineProfile);
     return offlineProfile;
@@ -368,6 +551,7 @@ export async function ensureUserProfile(
     if (isOfflineOrNetworkError(error)) {
       const offlineProfile = buildFallbackOfflineProfile(
         firebaseUser,
+        eligibility.authProvider,
         localPreferences,
         matchingCached
       );
@@ -415,6 +599,8 @@ export async function ensureUserProfile(
       photoURL: firebaseUser.photoURL ?? undefined,
       role,
       disabled: false,
+      emailVerified: true,
+      authProvider: eligibility.authProvider,
       preferences: prefs,
       lastPlatform: currentPlatform,
       isOnline: true,
@@ -425,13 +611,11 @@ export async function ensureUserProfile(
       updatedAt: new Date().toISOString(),
     };
 
-    if (firebaseUser.emailVerified) {
-      try {
-        await setDoc(ref, payload);
-      } catch (error) {
-        if (!isOfflineOrNetworkError(error)) {
-          handleFirestoreError(error, OperationType.CREATE, path);
-        }
+    try {
+      await setDoc(ref, payload);
+    } catch (error) {
+      if (!isOfflineOrNetworkError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, path);
       }
     }
 
@@ -452,6 +636,8 @@ export async function ensureUserProfile(
     photoURL: typeof data.photoURL === 'string' ? data.photoURL : firebaseUser.photoURL ?? undefined,
     role: data.role === 'admin' || isDesignatedAdmin ? 'admin' : 'user',
     disabled: Boolean(data.disabled),
+    emailVerified: true,
+    authProvider: eligibility.authProvider,
     preferences: sanitizePreferences(
       hasPendingPrefs
         ? matchingCached?.preferences
@@ -475,7 +661,7 @@ export async function ensureUserProfile(
   await persistDesktopSession(existingProfile);
 
   // Record lastLoginAt, platform & loginCount asynchronously without blocking startups
-  if (firebaseUser.emailVerified && !existingProfile.disabled) {
+  if (!existingProfile.disabled) {
     const updatePayload: Record<string, unknown> = {
       displayName: (firebaseUser.displayName ?? existingProfile.displayName ?? 'User').slice(0, 160),
       lastPlatform: currentPlatform,
@@ -552,7 +738,7 @@ export function subscribeCurrentUserProfile(
   uid: string,
   onChange: (patch: Pick<UserProfile, 'role' | 'disabled'>) => void
 ): () => void {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
     return () => {};
   }
   const path = `users/${uid}`;

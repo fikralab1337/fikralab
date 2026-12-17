@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
@@ -20,6 +20,7 @@ import { useI18n } from '../i18n';
 
 const RELEASES_BASE_URL = 'https://github.com/fikralab1337/fikralab/releases';
 const LATEST_DOWNLOAD_BASE = `${RELEASES_BASE_URL}/latest/download`;
+const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/fikralab1337/fikralab/releases/latest';
 
 export const DESKTOP_RELEASE_ASSETS = {
   windowsInstaller: {
@@ -31,17 +32,65 @@ export const DESKTOP_RELEASE_ASSETS = {
     url: `${LATEST_DOWNLOAD_BASE}/FikraLab-Portable-Windows-x64.exe`,
   },
   linuxAppImage: {
-    filename: 'FikraLab-Linux-x64.AppImage',
-    url: `${LATEST_DOWNLOAD_BASE}/FikraLab-Linux-x64.AppImage`,
+    filename: 'FikraLab-Linux-x86_64.AppImage',
+    url: `${LATEST_DOWNLOAD_BASE}/FikraLab-Linux-x86_64.AppImage`,
   },
   linuxDeb: {
-    filename: 'FikraLab-Linux-x64.deb',
-    url: `${LATEST_DOWNLOAD_BASE}/FikraLab-Linux-x64.deb`,
+    filename: 'FikraLab-Linux-amd64.deb',
+    url: `${LATEST_DOWNLOAD_BASE}/FikraLab-Linux-amd64.deb`,
   },
   latestPageUrl: `${RELEASES_BASE_URL}/latest`,
+  sha256Url: `${LATEST_DOWNLOAD_BASE}/SHA256SUMS.txt`,
 } as const;
 
+type AssetKey = 'windowsInstaller' | 'windowsPortable' | 'linuxAppImage' | 'linuxDeb';
+
+interface ResolvedAssetInfo {
+  filename: string;
+  url: string;
+  sizeBytes?: number;
+}
+
+interface LiveReleaseState {
+  tagName?: string;
+  assets: Record<AssetKey, ResolvedAssetInfo>;
+}
+
+const DEFAULT_LIVE_RELEASE: LiveReleaseState = {
+  assets: {
+    windowsInstaller: { ...DESKTOP_RELEASE_ASSETS.windowsInstaller },
+    windowsPortable: { ...DESKTOP_RELEASE_ASSETS.windowsPortable },
+    linuxAppImage: { ...DESKTOP_RELEASE_ASSETS.linuxAppImage },
+    linuxDeb: { ...DESKTOP_RELEASE_ASSETS.linuxDeb },
+  },
+};
+
+function isAllowedReleaseUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (host === 'github.com' ||
+        host.endsWith('.github.com') ||
+        host.endsWith('.githubusercontent.com'))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function formatAssetMb(bytes?: number): string | null {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
 type GuidePlatform = 'windows' | 'linux' | 'macos';
+type LinuxDistroId = 'ubuntu24' | 'ubuntu22' | 'fedora' | 'arch' | 'opensuse';
 
 function detectInitialPlatform(): GuidePlatform {
   if (typeof navigator === 'undefined') return 'windows';
@@ -70,7 +119,66 @@ function AppleIcon({ className }: { className?: string }) {
 export function DesktopDownloadScreen() {
   const { t } = useI18n();
   const [selectedGuide, setSelectedGuide] = useState<GuidePlatform>(() => detectInitialPlatform());
+  const [selectedLinuxDistro, setSelectedLinuxDistro] = useState<LinuxDistroId>('ubuntu24');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [liveRelease, setLiveRelease] = useState<LiveReleaseState>(DEFAULT_LIVE_RELEASE);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(GITHUB_LATEST_RELEASE_API, {
+      signal: controller.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {
+        tag_name?: unknown;
+        assets?: Array<{
+          name?: unknown;
+          browser_download_url?: unknown;
+          size?: unknown;
+        }>;
+      } | null) => {
+        if (!data || !Array.isArray(data.assets)) return;
+
+        const nextAssets: Record<AssetKey, ResolvedAssetInfo> = {
+          windowsInstaller: { ...DESKTOP_RELEASE_ASSETS.windowsInstaller },
+          windowsPortable: { ...DESKTOP_RELEASE_ASSETS.windowsPortable },
+          linuxAppImage: { ...DESKTOP_RELEASE_ASSETS.linuxAppImage },
+          linuxDeb: { ...DESKTOP_RELEASE_ASSETS.linuxDeb },
+        };
+
+        for (const asset of data.assets) {
+          const name = typeof asset?.name === 'string' ? asset.name : '';
+          const safeUrl =
+            typeof asset?.browser_download_url === 'string'
+              ? isAllowedReleaseUrl(asset.browser_download_url)
+              : null;
+          const sizeBytes =
+            typeof asset?.size === 'number' && Number.isFinite(asset.size) ? asset.size : undefined;
+          if (!name || !safeUrl) continue;
+
+          if (/setup.*\.exe$/i.test(name) || name === DESKTOP_RELEASE_ASSETS.windowsInstaller.filename) {
+            nextAssets.windowsInstaller = { filename: name, url: safeUrl, sizeBytes };
+          } else if (/portable.*\.exe$/i.test(name) || name === DESKTOP_RELEASE_ASSETS.windowsPortable.filename) {
+            nextAssets.windowsPortable = { filename: name, url: safeUrl, sizeBytes };
+          } else if (/\.AppImage$/i.test(name)) {
+            nextAssets.linuxAppImage = { filename: name, url: safeUrl, sizeBytes };
+          } else if (/\.deb$/i.test(name)) {
+            nextAssets.linuxDeb = { filename: name, url: safeUrl, sizeBytes };
+          }
+        }
+
+        setLiveRelease({
+          tagName: typeof data.tag_name === 'string' ? data.tag_name : undefined,
+          assets: nextAssets,
+        });
+      })
+      .catch(() => {
+        // Fallback to static latest/download URLs silently
+      });
+
+    return () => controller.abort();
+  }, []);
 
   // Strict web-only guard: never render desktop download page inside the Electron app.
   if (isElectronRuntime()) {
@@ -89,14 +197,42 @@ export function DesktopDownloadScreen() {
     }
   };
 
-  const linuxAppImageCmd = `chmod +x ${DESKTOP_RELEASE_ASSETS.linuxAppImage.filename} && ./${DESKTOP_RELEASE_ASSETS.linuxAppImage.filename}`;
-  const linuxDebCmd = `sudo apt install ./${DESKTOP_RELEASE_ASSETS.linuxDeb.filename}`;
-
   const dd = t.desktopDownload;
+
+  const linuxPrepCommands: Record<LinuxDistroId, string> = {
+    ubuntu24: 'sudo apt update && sudo apt install -y libfuse2t64',
+    ubuntu22: 'sudo apt update && sudo apt install -y libfuse2',
+    fedora: 'sudo dnf install -y fuse fuse-libs',
+    arch: 'sudo pacman -Syu --needed fuse2',
+    opensuse: 'sudo zypper install -y fuse libfuse2',
+  };
+
+  const linuxDistroOptions: Array<{ id: LinuxDistroId; label: string }> = [
+    { id: 'ubuntu24', label: dd.steps.distroUbuntu24 },
+    { id: 'ubuntu22', label: dd.steps.distroUbuntu22 },
+    { id: 'fedora', label: dd.steps.distroFedora },
+    { id: 'arch', label: dd.steps.distroArch },
+    { id: 'opensuse', label: dd.steps.distroOpenSuse },
+  ];
+
+  const linuxAppImageCmd = `cd ~/Downloads && chmod +x ${liveRelease.assets.linuxAppImage.filename} && ./${liveRelease.assets.linuxAppImage.filename}`;
+  const linuxAppImageSandboxCmd = `cd ~/Downloads && ./${liveRelease.assets.linuxAppImage.filename} --no-sandbox`;
+  const linuxDebCmd = `cd ~/Downloads && sudo apt update && sudo apt install -y ./${liveRelease.assets.linuxDeb.filename}`;
+  const linuxFixDepsCmd = 'sudo apt --fix-broken install -y';
+  const linuxVerifyShaCmd = `cd ~/Downloads && sha256sum ${liveRelease.assets.linuxAppImage.filename} ${liveRelease.assets.linuxDeb.filename}`;
+  const linuxRefreshIconsCmd =
+    'sudo gtk-update-icon-cache -f /usr/share/icons/hicolor && sudo update-desktop-database';
+  const linuxLaunchCmd = 'fikralab';
 
   const platformSteps: Record<
     GuidePlatform,
-    Array<{ title: string; body: string; command?: { id: string; code: string } }>
+    Array<{
+      title: string;
+      body: string;
+      distroSelector?: boolean;
+      hint?: string;
+      commands?: Array<{ id: string; label?: string; code: string }>;
+    }>
   > = {
     windows: [
       { title: dd.steps.win1Title, body: dd.steps.win1Body },
@@ -105,24 +241,89 @@ export function DesktopDownloadScreen() {
       { title: dd.steps.win4Title, body: dd.steps.win4Body },
     ],
     linux: [
-      { title: dd.steps.linux1Title, body: dd.steps.linux1Body },
+      {
+        title: dd.steps.linux1Title,
+        body: dd.steps.linux1Body,
+        distroSelector: true,
+        hint: dd.steps.linuxPrepSudoHint,
+        commands: [
+          {
+            id: `prep-${selectedLinuxDistro}`,
+            label: dd.steps.cmdPrepLabel,
+            code: linuxPrepCommands[selectedLinuxDistro],
+          },
+        ],
+      },
       {
         title: dd.steps.linux2Title,
         body: dd.steps.linux2Body,
-        command: { id: 'appimage', code: linuxAppImageCmd },
+        commands: [
+          {
+            id: 'deb-install',
+            label: dd.steps.cmdInstallDebLabel,
+            code: linuxDebCmd,
+          },
+          {
+            id: 'deb-fix',
+            label: dd.steps.cmdFixDepsLabel,
+            code: linuxFixDepsCmd,
+          },
+        ],
       },
       {
         title: dd.steps.linux3Title,
         body: dd.steps.linux3Body,
-        command: { id: 'deb', code: linuxDebCmd },
+        commands: [
+          {
+            id: 'appimage-run',
+            label: dd.steps.cmdRunAppImageLabel,
+            code: linuxAppImageCmd,
+          },
+          {
+            id: 'appimage-sandbox',
+            label: dd.steps.cmdSandboxAppImageLabel,
+            code: linuxAppImageSandboxCmd,
+          },
+        ],
       },
-      { title: dd.steps.linux4Title, body: dd.steps.linux4Body },
+      {
+        title: dd.steps.linux4Title,
+        body: dd.steps.linux4Body,
+        commands: [
+          {
+            id: 'verify-sha',
+            label: dd.steps.cmdVerifyShaLabel,
+            code: linuxVerifyShaCmd,
+          },
+          {
+            id: 'refresh-icons',
+            label: dd.steps.cmdRefreshIconsLabel,
+            code: linuxRefreshIconsCmd,
+          },
+        ],
+      },
+      {
+        title: dd.steps.linux5Title,
+        body: dd.steps.linux5Body,
+        commands: [
+          {
+            id: 'launch-terminal',
+            label: dd.steps.cmdLaunchTerminalLabel,
+            code: linuxLaunchCmd,
+          },
+        ],
+      },
     ],
     macos: [
       { title: dd.steps.mac1Title, body: dd.steps.mac1Body },
       { title: dd.steps.mac2Title, body: dd.steps.mac2Body },
     ],
   };
+
+  const winSetupSize = formatAssetMb(liveRelease.assets.windowsInstaller.sizeBytes);
+  const winPortableSize = formatAssetMb(liveRelease.assets.windowsPortable.sizeBytes);
+  const linuxAppImageSize = formatAssetMb(liveRelease.assets.linuxAppImage.sizeBytes);
+  const linuxDebSize = formatAssetMb(liveRelease.assets.linuxDeb.sizeBytes);
 
   return (
     <div className="space-y-6 text-start">
@@ -138,6 +339,11 @@ export function DesktopDownloadScreen() {
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
               <Monitor className="w-4 h-4 shrink-0" />
               <span>{dd.kicker}</span>
+              {liveRelease.tagName && (
+                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 normal-case">
+                  {liveRelease.tagName}
+                </span>
+              )}
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
               {dd.title}
@@ -202,23 +408,25 @@ export function DesktopDownloadScreen() {
 
           <div className="space-y-2.5">
             <a
-              href={DESKTOP_RELEASE_ASSETS.windowsInstaller.url}
-              download={DESKTOP_RELEASE_ASSETS.windowsInstaller.filename}
+              href={liveRelease.assets.windowsInstaller.url}
+              download={liveRelease.assets.windowsInstaller.filename}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setSelectedGuide('windows')}
-              className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-between gap-2 transition-colors"
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-between gap-2 transition-colors"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Download className="w-4 h-4 shrink-0" />
                 <span className="truncate">{dd.windowsInstallerBtn}</span>
               </span>
-              <span className="font-mono text-[11px] opacity-80 shrink-0">.exe</span>
+              <span className="font-mono text-[11px] opacity-85 shrink-0">
+                {winSetupSize ? `${winSetupSize} · ` : ''}.exe
+              </span>
             </a>
 
             <a
-              href={DESKTOP_RELEASE_ASSETS.windowsPortable.url}
-              download={DESKTOP_RELEASE_ASSETS.windowsPortable.filename}
+              href={liveRelease.assets.windowsPortable.url}
+              download={liveRelease.assets.windowsPortable.filename}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setSelectedGuide('windows')}
@@ -229,14 +437,18 @@ export function DesktopDownloadScreen() {
                 <span className="truncate">{dd.windowsPortableBtn}</span>
               </span>
               <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                .exe
+                {winPortableSize ? `${winPortableSize} · ` : ''}.exe
               </span>
             </a>
+
+            <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate text-center">
+              {liveRelease.assets.windowsInstaller.filename}
+            </p>
 
             <button
               type="button"
               onClick={() => setSelectedGuide('windows')}
-              className="w-full pt-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline text-center"
+              className="w-full pt-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline text-center"
             >
               {dd.viewInstallSteps}
             </button>
@@ -282,23 +494,25 @@ export function DesktopDownloadScreen() {
 
           <div className="space-y-2.5">
             <a
-              href={DESKTOP_RELEASE_ASSETS.linuxAppImage.url}
-              download={DESKTOP_RELEASE_ASSETS.linuxAppImage.filename}
+              href={liveRelease.assets.linuxAppImage.url}
+              download={liveRelease.assets.linuxAppImage.filename}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setSelectedGuide('linux')}
-              className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-between gap-2 transition-colors"
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-between gap-2 transition-colors"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Download className="w-4 h-4 shrink-0" />
                 <span className="truncate">{dd.linuxAppImageBtn}</span>
               </span>
-              <span className="font-mono text-[11px] opacity-80 shrink-0">.AppImage</span>
+              <span className="font-mono text-[11px] opacity-85 shrink-0">
+                {linuxAppImageSize ? `${linuxAppImageSize} · ` : ''}.AppImage
+              </span>
             </a>
 
             <a
-              href={DESKTOP_RELEASE_ASSETS.linuxDeb.url}
-              download={DESKTOP_RELEASE_ASSETS.linuxDeb.filename}
+              href={liveRelease.assets.linuxDeb.url}
+              download={liveRelease.assets.linuxDeb.filename}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setSelectedGuide('linux')}
@@ -309,14 +523,18 @@ export function DesktopDownloadScreen() {
                 <span className="truncate">{dd.linuxDebBtn}</span>
               </span>
               <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                .deb
+                {linuxDebSize ? `${linuxDebSize} · ` : ''}.deb
               </span>
             </a>
+
+            <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate text-center">
+              {liveRelease.assets.linuxAppImage.filename} · {liveRelease.assets.linuxDeb.filename}
+            </p>
 
             <button
               type="button"
               onClick={() => setSelectedGuide('linux')}
-              className="w-full pt-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline text-center"
+              className="w-full pt-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline text-center"
             >
               {dd.viewInstallSteps}
             </button>
@@ -447,7 +665,7 @@ export function DesktopDownloadScreen() {
               <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800/90 text-amber-700 dark:text-amber-400 font-mono tabular-nums text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                 {String(idx + 1).padStart(2, '0')}
               </span>
-              <div className="flex-1 min-w-0 space-y-2">
+              <div className="flex-1 min-w-0 space-y-2.5">
                 <h4 className="text-sm font-semibold text-slate-950 dark:text-slate-50">
                   {step.title}
                 </h4>
@@ -455,30 +673,70 @@ export function DesktopDownloadScreen() {
                   {step.body}
                 </p>
 
-                {step.command && (
-                  <div
-                    dir="ltr"
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/90 font-mono text-xs text-slate-800 dark:text-slate-200 overflow-x-auto"
-                  >
-                    <code className="whitespace-nowrap">{step.command.code}</code>
-                    <button
-                      type="button"
-                      onClick={() => void copyCommand(step.command!.id, step.command!.code)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-amber-400 text-[11px] font-sans font-semibold text-slate-700 dark:text-slate-200 shrink-0 transition-colors"
-                    >
-                      {copiedId === step.command.id ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                          <span>{dd.copiedBtn}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>{dd.copyBtn}</span>
-                        </>
-                      )}
-                    </button>
+                {step.distroSelector && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {linuxDistroOptions.map((distro) => {
+                      const isDistroActive = selectedLinuxDistro === distro.id;
+                      return (
+                        <button
+                          key={distro.id}
+                          type="button"
+                          onClick={() => setSelectedLinuxDistro(distro.id)}
+                          aria-pressed={isDistroActive}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            isDistroActive
+                              ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 hover:border-amber-400/70'
+                          }`}
+                        >
+                          {distro.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                )}
+
+                {step.commands && step.commands.length > 0 && (
+                  <div className="space-y-2">
+                    {step.commands.map((cmd) => (
+                      <div key={cmd.id} className="space-y-1">
+                        {cmd.label && (
+                          <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {cmd.label}
+                          </span>
+                        )}
+                        <div
+                          dir="ltr"
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/90 font-mono text-xs text-slate-800 dark:text-slate-200 overflow-x-auto"
+                        >
+                          <code className="whitespace-nowrap">{cmd.code}</code>
+                          <button
+                            type="button"
+                            onClick={() => void copyCommand(cmd.id, cmd.code)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-amber-400 text-[11px] font-sans font-semibold text-slate-700 dark:text-slate-200 shrink-0 transition-colors"
+                          >
+                            {copiedId === cmd.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                <span>{dd.copiedBtn}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>{dd.copyBtn}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {step.hint && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                    {step.hint}
+                  </p>
                 )}
               </div>
             </li>

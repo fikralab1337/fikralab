@@ -31,6 +31,8 @@ export const en: TranslationDictionary = {
     minimize: 'Minimize',
     maximize: 'Maximize',
     restore: 'Restore down',
+    fullscreen: 'Enter full screen',
+    exitFullscreen: 'Exit full screen',
     close: 'Close',
   },
   nav: {
@@ -69,6 +71,15 @@ export const en: TranslationDictionary = {
     popupBlockedHint: 'The sign-in window was blocked or closed before completing. Please allow popups for this app and try again.',
     unauthorizedDomainHint: 'This app domain is not authorized in Firebase Authentication. Add this domain under Authentication > Settings > Authorized domains.',
     desktopOauthUnconfiguredHint: 'Desktop Google Sign-In opens your system browser via a Google Cloud Desktop OAuth Client ID (FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID), which is not configured in this build yet.',
+    desktopOauthInvalidConfigHint: 'Desktop Google Sign-In configuration is invalid. Verify FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID is a valid Google Cloud "Desktop app" OAuth 2.0 Client ID (*.apps.googleusercontent.com) with PKCE support.',
+    desktopOauthCanceledHint: 'Google Sign-In was canceled before completing. Click Continue with Google to try again.',
+    desktopOauthTimeoutHint: 'Google Sign-In timed out waiting for the browser callback. Please try again.',
+    desktopOauthInProgressHint: 'A Google Sign-In window is already open in your browser. Complete sign-in there or cancel it first.',
+    desktopOauthBlockedHint: 'Google blocked this sign-in request due to OAuth consent screen or organization access restrictions.',
+    desktopOauthFailedHint: 'Desktop Google Sign-In could not be completed. Please try again or check your connection.',
+    desktopGoogleCredentialInvalidHint: 'Google Sign-In succeeded in your browser, but Firebase Authentication rejected the token. Ensure the Desktop OAuth Client ID belongs to this Firebase project and Google Sign-In is enabled.',
+    desktopWaitingBrowserHint: 'Complete sign-in in your system browser…',
+    cancelGoogleSignIn: 'Cancel',
     genericSignInError: 'Unable to complete sign-in. Verify your connection and Firebase project configuration.',
     emailVerificationRequired: 'A verified email address is required to save workspace records.',
     offlineFirstLoginTitle: 'Internet required for first sign-in',
@@ -82,7 +93,7 @@ export const en: TranslationDictionary = {
     fullNameLabel: 'Full name',
     fullNamePlaceholder: 'Amine Benali',
     emailLabel: 'Email address',
-    emailPlaceholder: 'you@company.com',
+    emailPlaceholder: 'you@gmail.com',
     passwordLabel: 'Password',
     passwordPlaceholder: 'Enter your password',
     confirmPasswordLabel: 'Confirm password',
@@ -110,6 +121,11 @@ export const en: TranslationDictionary = {
     passwordsMismatch: 'Passwords do not match',
     validationNameRequired: 'Please enter your full name.',
     validationEmailInvalid: 'Please enter a valid email address.',
+    validationGmailOnly: 'Only official @gmail.com addresses are allowed.',
+    gmailOnlyHint: 'Official @gmail.com address required',
+    emailNotVerifiedHint: 'Please verify your Gmail address first. We sent a verification link to your inbox—click it, then sign in.',
+    verificationSentTitle: 'Verification link sent',
+    verificationSentBody: 'Open your Gmail inbox and click the verification link we sent to',
     validationPasswordMin: 'Password must be at least 6 characters.',
     validationPasswordMismatch: 'Passwords do not match.',
     invalidCredentialsHint: 'Incorrect email or password. Double-check your credentials and try again.',
@@ -2601,18 +2617,36 @@ export const en: TranslationDictionary = {
       win4Title: 'Finish setup & sign in once',
       win4Body:
         'Follow the quick setup wizard (or launch immediately if using Portable). Sign in once while online to unlock your offline vault on that computer.',
-      linux1Title: 'Pick AppImage or .deb for your distro',
+      linux1Title: 'Prepare your Linux distribution (required libraries)',
       linux1Body:
-        'Download FikraLab-Linux-x64.AppImage for any distribution (Fedora, Arch, Manjaro, openSUSE, Ubuntu), or FikraLab-Linux-x64.deb for Debian / Ubuntu systems.',
-      linux2Title: 'Run the AppImage file (Universal)',
+        'Open Terminal (Ctrl + Alt + T), choose your distribution below, and run this preparation command first to refresh packages and install FUSE support required by AppImage and desktop dependencies:',
+      linuxPrepSudoHint:
+        'Tip: When Terminal asks for your sudo password, Linux hides the characters while you type — just enter your password and press Enter.',
+      linux2Title: 'Install the .deb package (Ubuntu / Debian / Mint / Pop!_OS)',
       linux2Body:
-        'Right-click the AppImage -> Properties -> Permissions -> enable "Allow executing file as program", or run this command in your Downloads folder:',
-      linux3Title: 'Or install the .deb package (Ubuntu / Debian)',
+        'Recommended for Debian-based systems because it adds FikraLab and its app icon straight to your Applications menu. Run inside your Downloads folder (use the second command only if missing dependencies appear):',
+      linux3Title: 'Or run the universal AppImage (Fedora / Arch / Any Linux)',
       linux3Body:
-        'Double-click the .deb file to open it in your Software Center, or install cleanly from the terminal:',
-      linux4Title: 'Launch FikraLab Desktop',
+        'For non-Debian distros or portable use, grant execute permission and launch the AppImage. On Ubuntu 24.04+ if AppArmor blocks the sandbox, use the fallback command or install the .deb above:',
+      linux4Title: 'Verify checksum & refresh app icon cache (optional)',
       linux4Body:
-        'Open FikraLab from your application menu (or ./FikraLab-Linux-x64.AppImage). Sign in once online so your tools and documents remain ready offline.',
+        'Compare the SHA-256 fingerprint against SHA256SUMS.txt before running, or refresh your icon cache if the FikraLab icon does not appear immediately after installing .deb:',
+      linux5Title: 'Launch FikraLab Desktop & sign in once',
+      linux5Body:
+        'Open FikraLab from your Applications menu or launch it directly from Terminal. Sign in once while online so your tools and offline vault stay ready without Internet.',
+      distroUbuntu24: 'Ubuntu 24.04+ / Debian / Mint 22',
+      distroUbuntu22: 'Ubuntu 20.04–22.04 / Pop!_OS',
+      distroFedora: 'Fedora / Nobara / RHEL',
+      distroArch: 'Arch / Manjaro / Endeavour',
+      distroOpenSuse: 'openSUSE Leap / Tumbleweed',
+      cmdPrepLabel: 'Prepare distro & install FUSE',
+      cmdInstallDebLabel: 'Install .deb cleanly from Downloads',
+      cmdFixDepsLabel: 'Repair missing dependencies (if needed)',
+      cmdRunAppImageLabel: 'Make executable & run AppImage',
+      cmdSandboxAppImageLabel: 'Ubuntu 24.04+ AppArmor fallback',
+      cmdVerifyShaLabel: 'Check SHA-256 integrity',
+      cmdRefreshIconsLabel: 'Refresh application menu icons',
+      cmdLaunchTerminalLabel: 'Launch installed app from Terminal',
       mac1Title: 'macOS build is currently on standby',
       mac1Body:
         'We are focusing on stable Windows and Linux releases first. A signed macOS (.dmg) build will be enabled in a future update.',
@@ -2670,8 +2704,52 @@ export const en: TranslationDictionary = {
     titlebarReadyBadge: 'Update Ready',
     titlebarDownloadBadge: 'Update',
     portableDebHint:
-      'Portable and .deb packages notify you automatically here and open the direct installer download.',
+      'Portable and .deb editions verify checksums, download updates inside the app, and launch the new installer cleanly.',
     pwaAutoHint:
       'Web and installed PWA versions automatically sync new builds in the background on reload.',
+    sameVersionBadge: 'New build',
+    newBuildAvailable: 'Newer build of this version available',
+    whatsNewBtn: "What's new",
+    installInstallerBtn: 'Run installer',
+    statusReadyInstallerDesc:
+      'Verified package downloaded inside FikraLab. Click below to launch the installer.',
+  },
+  whatsNew: {
+    title: "What's New in FikraLab",
+    subtitle: 'Release highlights, incoming build notes, and desktop upgrade details.',
+    incomingHeading: 'Available Update Details',
+    installedHeading: 'Highlights in This Release',
+    buildLabel: 'Build',
+    publishedLabel: 'Published',
+    noRemoteNotes: 'No additional release notes were attached to this build.',
+    viewOnGithub: 'View on GitHub Releases',
+    gotItBtn: 'Got it',
+    justUpdatedBadge: 'Updated',
+    highlights: [
+      {
+        title: 'Automatic Same-Version & Semver Updates',
+        description:
+          'Detects both higher version releases and fresh rebuilds on the same version tag, verifies checksums, and updates Windows NSIS, Portable, Linux AppImage, and .deb in-app.',
+        badge: 'Updater',
+      },
+      {
+        title: 'Native Desktop Google Sign-In',
+        description:
+          'Signs in via your system default browser with OAuth 2.0 + PKCE and loopback verification without embedding private client secrets.',
+        badge: 'Auth',
+      },
+      {
+        title: 'Official Gmail Account Verification',
+        description:
+          'Email Sign-In and Sign-Up require verified @gmail.com accounts to prevent disposable fake signups across web and desktop.',
+        badge: 'Security',
+      },
+      {
+        title: 'Unified Desktop Header & Fullscreen Mode',
+        description:
+          'Dedicated theme switcher, instant F11/titlebar fullscreen toggle, and clean window controls without duplicate headers.',
+        badge: 'Desktop',
+      },
+    ],
   },
 };

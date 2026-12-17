@@ -11,8 +11,28 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isGoogleAuthProvider() {
+      return isSignedIn()
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase is map
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isGmailEmail(email) {
+      return email is string
+        && email.size() >= 11
+        && email.size() <= 200
+        && !email.matches('.*\\.\\..*')
+        && email.lower().matches('^[a-z0-9](?:[a-z0-9.+_\\-]{0,62}[a-z0-9])?@gmail\\.com$');
+    }
+
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && (isGoogleAuthProvider() || isGmailEmail(request.auth.token.email));
     }
 
     function isValidId(id) {
@@ -33,7 +53,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'fikralab1337@gmail.com' ||
+        request.auth.token.email.lower() == 'fikralab1337@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -648,16 +668,17 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && ((isVerified() && isOwner(userId)) || isAdmin());
       allow list: if isAdmin();
       allow create: if isVerified()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUser(incoming(), userId)
+        && incoming().email.lower() == request.auth.token.email.lower()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().disabled == false
-        && (incoming().role == 'user' || (incoming().role == 'admin' && request.auth.token.email == 'fikralab1337@gmail.com'));
+        && (incoming().role == 'user' || (incoming().role == 'admin' && request.auth.token.email.lower() == 'fikralab1337@gmail.com'));
       allow update: if isVerified()
         && isValidId(userId)
         && isValidUser(incoming(), userId)
@@ -689,7 +710,7 @@ service cloud.firestore {
     }
 
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && ((isVerified() && isOwner(userId)) || isAdmin());
       allow list: if isAdmin();
       allow create, update: if isAdmin()
         && isValidId(userId)
@@ -706,8 +727,8 @@ service cloud.firestore {
     }
 
     match /tools/{toolId} {
-      allow get: if isSignedIn() && isValidId(toolId);
-      allow list: if isSignedIn();
+      allow get: if isVerified() && isValidId(toolId);
+      allow list: if isVerified();
       allow create: if isAdmin()
         && isValidId(toolId)
         && isValidTool(incoming(), toolId)
@@ -733,8 +754,8 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(clientId)
         && isValidClient(incoming())
@@ -762,8 +783,8 @@ service cloud.firestore {
     }
 
     match /itemLibrary/{itemId} {
-      allow get: if isSignedIn() && isValidId(itemId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(itemId)
         && isValidLibraryItem(incoming())
@@ -790,8 +811,8 @@ service cloud.firestore {
     }
 
     match /quotes/{quoteId} {
-      allow get: if isSignedIn() && isValidId(quoteId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(quoteId)
         && isValidQuote(incoming())
@@ -841,8 +862,8 @@ service cloud.firestore {
     }
 
     match /invoices/{invoiceId} {
-      allow get: if isSignedIn() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(invoiceId)
         && isValidInvoice(incoming())
@@ -896,8 +917,8 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get: if isSignedIn() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(paymentId)
         && isValidPayment(incoming())
@@ -930,8 +951,8 @@ service cloud.firestore {
     }
 
     match /dynamicQrs/{qrId} {
-      allow get: if isValidId(qrId) && (existing().active == true || isOwner(existing().ownerId));
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isValidId(qrId) && (existing().active == true || (isVerified() && isOwner(existing().ownerId)));
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(qrId)
         && isValidDynamicQr(incoming())
@@ -961,8 +982,8 @@ service cloud.firestore {
     }
 
     match /factoringDeals/{dealId} {
-      allow get: if isSignedIn() && isValidId(dealId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(dealId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(dealId)
         && isValidFactoringDeal(incoming())

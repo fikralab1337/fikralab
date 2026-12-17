@@ -31,6 +31,8 @@ export interface TranslationDictionary {
     minimize: string;
     maximize: string;
     restore: string;
+    fullscreen: string;
+    exitFullscreen: string;
     close: string;
   };
   nav: {
@@ -69,6 +71,15 @@ export interface TranslationDictionary {
     popupBlockedHint: string;
     unauthorizedDomainHint: string;
     desktopOauthUnconfiguredHint: string;
+    desktopOauthInvalidConfigHint: string;
+    desktopOauthCanceledHint: string;
+    desktopOauthTimeoutHint: string;
+    desktopOauthInProgressHint: string;
+    desktopOauthBlockedHint: string;
+    desktopOauthFailedHint: string;
+    desktopGoogleCredentialInvalidHint: string;
+    desktopWaitingBrowserHint: string;
+    cancelGoogleSignIn: string;
     genericSignInError: string;
     emailVerificationRequired: string;
     offlineFirstLoginTitle: string;
@@ -110,6 +121,11 @@ export interface TranslationDictionary {
     passwordsMismatch: string;
     validationNameRequired: string;
     validationEmailInvalid: string;
+    validationGmailOnly: string;
+    gmailOnlyHint: string;
+    emailNotVerifiedHint: string;
+    verificationSentTitle: string;
+    verificationSentBody: string;
     validationPasswordMin: string;
     validationPasswordMismatch: string;
     invalidCredentialsHint: string;
@@ -2369,12 +2385,28 @@ export interface TranslationDictionary {
       win4Body: string;
       linux1Title: string;
       linux1Body: string;
+      linuxPrepSudoHint: string;
       linux2Title: string;
       linux2Body: string;
       linux3Title: string;
       linux3Body: string;
       linux4Title: string;
       linux4Body: string;
+      linux5Title: string;
+      linux5Body: string;
+      distroUbuntu24: string;
+      distroUbuntu22: string;
+      distroFedora: string;
+      distroArch: string;
+      distroOpenSuse: string;
+      cmdPrepLabel: string;
+      cmdInstallDebLabel: string;
+      cmdFixDepsLabel: string;
+      cmdRunAppImageLabel: string;
+      cmdSandboxAppImageLabel: string;
+      cmdVerifyShaLabel: string;
+      cmdRefreshIconsLabel: string;
+      cmdLaunchTerminalLabel: string;
       mac1Title: string;
       mac1Body: string;
       mac2Title: string;
@@ -2426,6 +2458,28 @@ export interface TranslationDictionary {
     titlebarDownloadBadge: string;
     portableDebHint: string;
     pwaAutoHint: string;
+    sameVersionBadge: string;
+    newBuildAvailable: string;
+    whatsNewBtn: string;
+    installInstallerBtn: string;
+    statusReadyInstallerDesc: string;
+  };
+  whatsNew: {
+    title: string;
+    subtitle: string;
+    incomingHeading: string;
+    installedHeading: string;
+    buildLabel: string;
+    publishedLabel: string;
+    noRemoteNotes: string;
+    viewOnGithub: string;
+    gotItBtn: string;
+    justUpdatedBadge: string;
+    highlights: Array<{
+      title: string;
+      description: string;
+      badge: string;
+    }>;
   };
 }
 

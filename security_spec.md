@@ -11,6 +11,7 @@
 8. Dynamic QR Codes (`/dynamicQrs/{qrId}`) allow public `get` ONLY for active single documents (`active == true`) without exposing owner PII, while `list`, `create`, `update`, and `delete` are strictly scoped to `ownerId == request.auth.uid` with bounded logo/field sizes (`fields.keys().size() <= 120`, `socialCustomLinks.size() <= 15`) and immutable `ownerId` and `createdAt`.
 9. Factoring Deals (`/factoringDeals/{dealId}`) are strictly scoped to `ownerId == request.auth.uid` on get, list, create, update, and delete with server timestamp checks, immutable `ownerId` and `createdAt`, explicit `affectedKeys().hasOnly(...)`, bounded numeric ranges, and `sourceInvoiceIds.size() <= 20`.
 10. System Maintenance Configuration (`/systemConfig/maintenance`) allows single-document `get` (non-PII global status), prohibits `list` and `delete`, and restricts `create` / `update` strictly to verified admins with bounded text lengths and server timestamps.
+11. Authentication Access Gate (`isVerified()`): every authenticated Firestore and Storage read, query, and mutation requires `request.auth.token.email_verified == true` AND either official Google OAuth (`sign_in_provider == 'google.com'`) or an official `@gmail.com` address (`isGmailEmail()`). User creation additionally enforces `incoming().email.lower() == request.auth.token.email.lower()`.
 
 ## Adversarial Test Payloads ("Dirty Dozen")
 1. Unverified email admin spoof (`email: fikralab1337@gmail.com`, `email_verified: false`).
@@ -24,4 +25,5 @@
 9. Backdated `createdAt` or forged `updatedAt` not equal to `request.time`.
 10. Oversized ID injection (`1500` chars) into document path ID.
 11. Unbounded attachments array (`4` items > max `3`) in `/quotes/{id}`, oversized `sourceInvoiceIds` (`> 20`) in `/factoringDeals/{id}`, or oversized logo (`> 250KB`) in `/dynamicQrs/{id}`.
-12. Ordinary user toggling tool visibility in `/tools/quote-builder`, or unauthenticated user reading a paused (`active: false`) `/dynamicQrs/{id}`.
+12. Ordinary user toggling tool visibility in `/tools/quote-builder`, unauthenticated user reading a paused (`active: false`) `/dynamicQrs/{id}`, or unverified / non-Gmail password user (`email_verified: false` or `sign_in_provider: 'password'` with `@outlook.com`) reading `/users/{uid}` or `/quotes`.
+

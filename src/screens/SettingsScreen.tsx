@@ -63,6 +63,7 @@ import {
   applyAppUpdate,
   checkForAppUpdates,
   downloadAppUpdate,
+  openWhatsNewGuide,
   setAppAutoDownloadEnabled,
   useAppUpdater,
 } from '../core/appUpdater';
@@ -491,6 +492,27 @@ export function SettingsScreen({
     const code = getFirebaseAuthErrorCode(err);
     if (code === 'auth/network-request-failed') {
       return t.settings.deleteOfflineError;
+    }
+    if (code === 'auth/desktop-oauth-unconfigured') {
+      return t.auth.desktopOauthUnconfiguredHint;
+    }
+    if (code === 'auth/desktop-oauth-invalid-config') {
+      return t.auth.desktopOauthInvalidConfigHint;
+    }
+    if (code === 'auth/desktop-oauth-canceled') {
+      return t.auth.desktopOauthCanceledHint;
+    }
+    if (code === 'auth/desktop-oauth-timeout') {
+      return t.auth.desktopOauthTimeoutHint;
+    }
+    if (code === 'auth/desktop-oauth-in-progress') {
+      return t.auth.desktopOauthInProgressHint;
+    }
+    if (code === 'auth/desktop-oauth-blocked') {
+      return t.auth.desktopOauthBlockedHint;
+    }
+    if (code === 'auth/desktop-oauth-failed') {
+      return t.auth.desktopOauthFailedHint;
     }
     if (
       code === 'auth/wrong-password' ||
@@ -1011,9 +1033,20 @@ export function SettingsScreen({
                   </p>
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 self-start sm:self-auto shrink-0">
-                  v{updater.currentVersion}
-                </span>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openWhatsNewGuide()}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.updates.whatsNewBtn}</span>
+                  </button>
+
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    v{updater.currentVersion}
+                  </span>
+                </div>
               </div>
 
               <div className="p-5 sm:p-6 space-y-4">
@@ -1043,12 +1076,27 @@ export function SettingsScreen({
                     <span className="block text-slate-500 dark:text-slate-400">
                       {t.updates.versionLabel}
                     </span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 block">
-                      v{updater.currentVersion}
-                      {updater.latestVersion && updater.latestVersion !== updater.currentVersion
-                        ? ` -> v${updater.latestVersion}`
-                        : ''}
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2 flex-wrap">
+                      <span>
+                        v{updater.currentVersion}
+                        {updater.latestVersion && updater.latestVersion !== updater.currentVersion
+                          ? ` -> v${updater.latestVersion}`
+                          : ''}
+                      </span>
+                      {updater.isSameVersionUpdate && (
+                        <span className="font-sans text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                          {t.updates.sameVersionBadge}
+                        </span>
+                      )}
                     </span>
+                    {updater.currentBuildId && updater.currentBuildId !== updater.currentVersion && (
+                      <span className="block font-mono text-[10px] text-slate-400 dark:text-slate-500 mt-1 truncate">
+                        {t.whatsNew.buildLabel}: {updater.currentBuildId}
+                        {updater.latestBuildId && updater.latestBuildId !== updater.currentBuildId
+                          ? ` -> ${updater.latestBuildId}`
+                          : ''}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1074,13 +1122,17 @@ export function SettingsScreen({
                                 : '...'
                             }`
                           : updater.status === 'ready'
-                            ? isElectron
-                              ? t.updates.statusReadyDesktop
-                              : t.updates.statusReadyWeb
+                            ? isElectron && !updater.supportsNativeAutoUpdate && updater.supportsInAppUpdate
+                              ? t.updates.statusReadyInstallerDesc
+                              : isElectron
+                                ? t.updates.statusReadyDesktop
+                                : t.updates.statusReadyWeb
                             : updater.status === 'available'
-                              ? `${t.updates.statusAvailable}${
-                                  updater.latestVersion ? ` (v${updater.latestVersion})` : ''
-                                }`
+                              ? updater.isSameVersionUpdate
+                                ? t.updates.newBuildAvailable
+                                : `${t.updates.statusAvailable}${
+                                    updater.latestVersion ? ` (v${updater.latestVersion})` : ''
+                                  }`
                               : updater.status === 'error'
                                 ? updater.error || t.updates.statusError
                                 : t.updates.statusUpToDate}
@@ -1144,9 +1196,11 @@ export function SettingsScreen({
                       >
                         <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                         <span>
-                          {isElectron
-                            ? t.updates.restartInstallBtn
-                            : t.updates.reloadNowBtn}
+                          {isElectron && !updater.supportsNativeAutoUpdate && updater.supportsInAppUpdate
+                            ? t.updates.installInstallerBtn
+                            : isElectron
+                              ? t.updates.restartInstallBtn
+                              : t.updates.reloadNowBtn}
                         </span>
                       </button>
                     )}
@@ -1154,7 +1208,7 @@ export function SettingsScreen({
                 </div>
               </div>
 
-              {isElectron && updater.supportsNativeAutoUpdate && (
+              {isElectron && updater.supportsInAppUpdate && (
                 <div className="p-5 sm:p-6 flex items-start sm:items-center justify-between gap-4">
                   <div className="space-y-1 min-w-0">
                     <label

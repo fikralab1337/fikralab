@@ -14,6 +14,7 @@ export interface FikraLabDesktopBridge {
   printPage: () => Promise<{ ok: boolean; error?: string }>;
   openExternal: (url: string) => Promise<void>;
   signInWithGoogle: () => Promise<DesktopGoogleSignInResult>;
+  cancelGoogleSignIn?: () => Promise<{ ok: boolean }>;
   getOfflineSession?: () => Promise<unknown | null>;
   setOfflineSession?: (session: unknown | null) => Promise<void>;
   readOfflineVault?: (uid: string) => Promise<string | null>;
@@ -21,9 +22,12 @@ export interface FikraLabDesktopBridge {
   deleteOfflineVault?: (uid: string) => Promise<{ ok: boolean }>;
   windowMinimize?: () => Promise<void>;
   windowToggleMaximize?: () => Promise<boolean>;
+  windowToggleFullscreen?: () => Promise<boolean>;
   windowClose?: () => Promise<void>;
   windowIsMaximized?: () => Promise<boolean>;
+  windowIsFullscreen?: () => Promise<boolean>;
   onWindowMaximizedChange?: (listener: (maximized: boolean) => void) => () => void;
+  onWindowFullscreenChange?: (listener: (fullscreen: boolean) => void) => () => void;
   fetchPublicHtml?: (url: string) => Promise<{
     ok: boolean;
     title?: string;
@@ -100,7 +104,7 @@ export interface FikraLabDesktopBridge {
     files: Array<{ name: string; base64: string }>
   ) => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
   updaterGetState?: () => Promise<DesktopUpdaterState>;
-  updaterCheckNow?: () => Promise<DesktopUpdaterState>;
+  updaterCheckNow?: (silent?: boolean) => Promise<DesktopUpdaterState>;
   updaterDownloadNow?: () => Promise<DesktopUpdaterState>;
   updaterInstallAndRestart?: () => Promise<{ ok: boolean; error?: string }>;
   updaterSetAutoDownload?: (enabled: boolean) => Promise<DesktopUpdaterState>;
@@ -126,13 +130,19 @@ export type DesktopUpdaterStatus =
 export interface DesktopUpdaterState {
   status: DesktopUpdaterStatus;
   currentVersion: string;
+  currentBuildId?: string;
   latestVersion?: string;
+  latestBuildId?: string;
+  isSameVersionUpdate?: boolean;
+  publishedAt?: string;
   releaseNotes?: string;
   releaseUrl: string;
   downloadUrl?: string;
+  downloadedFilePath?: string;
   downloadProgress?: number;
   distribution: DesktopDistribution;
   supportsNativeAutoUpdate: boolean;
+  supportsInAppUpdate?: boolean;
   autoDownload: boolean;
   checkedAt?: number;
   error?: string;

@@ -1,10 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type IpcMainInvokeEvent, type NativeImage } from 'electron';
+import dotenv from 'dotenv';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  cancelNativeGoogleOAuthFlow,
+  resolveDesktopGoogleClientId,
+  runNativeGoogleOAuthFlow,
+} from './googleOAuth';
 import { fetchSafePublicHtml } from './publicHtmlFetcher';
 import {
   formatDesktopContentDispositionAttachment,
@@ -26,8 +31,40 @@ import {
 
 let mainWindow: BrowserWindow | null = null;
 let staticServer: http.Server | null = null;
-let activeOAuthServer: http.Server | null = null;
 let expectedAppOrigin: string | null = null;
+
+function loadDevEnvFiles(): void {
+  if (app.isPackaged) return;
+  const projectRoot = path.resolve(__dirname, '..');
+  for (const filename of ['.env.local', '.env']) {
+    const envPath = path.join(projectRoot, filename);
+    if (fs.existsSync(envPath)) {
+      dotenv.config({ path: envPath, override: false, quiet: true });
+    }
+  }
+}
+
+loadDevEnvFiles();
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.fikralab.desktop');
+}
+
+function resolveDesktopWindowIcon(): NativeImage | undefined {
+  const candidates = [
+    path.resolve(__dirname, '../desktop-assets/icons/256x256.png'),
+    path.resolve(__dirname, '../desktop-assets/icon.png'),
+    path.resolve(__dirname, '../public/images/appicon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
+    const loaded = nativeImage.createFromPath(candidate);
+    if (!loaded.isEmpty()) {
+      return loaded;
+    }
+  }
+  return undefined;
+}
 
 const TRUSTED_EXTERNAL_HOSTS = new Set<string>([
   'accounts.google.com',
@@ -95,8 +132,37 @@ function assertTrustedIpcSender(event: IpcMainInvokeEvent): void {
 
 const PREFERRED_LOCAL_PORTS = [47832, 47833, 47834, 47835, 0] as const;
 const SAFE_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const OFFICIAL_GMAIL_REGEX = /^[a-z0-9](?:[a-z0-9.+_-]{0,62}[a-z0-9])?@gmail\.com$/i;
 const MAX_VAULT_BYTES = 25 * 1024 * 1024;
 const MAX_SESSION_BYTES = 64 * 1024;
+
+function isOfficialGmailEmail(rawEmail: string): boolean {
+  const clean = rawEmail.trim();
+  if (!clean || clean.length > 254) return false;
+  const atIndex = clean.indexOf('@');
+  if (atIndex <= 0) return false;
+  const localPart = clean.slice(0, atIndex);
+  if (localPart.includes('..')) return false;
+  return OFFICIAL_GMAIL_REGEX.test(clean);
+}
+
+function isEligibleDesktopOfflineSession(session: unknown): session is Record<string, unknown> {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) return false;
+  const record = session as Record<string, unknown>;
+  if (typeof record.uid !== 'string' || !SAFE_UID_REGEX.test(record.uid)) return false;
+  if (typeof record.email !== 'string' || !record.email.trim()) return false;
+  if (record.disabled === true) return false;
+  if (record.emailVerified === false) return false;
+  if (record.authProvider === 'password' && !isOfficialGmailEmail(record.email)) return false;
+  if (
+    record.authProvider !== undefined &&
+    record.authProvider !== 'google' &&
+    record.authProvider !== 'password'
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function getOfflineVaultDir(): string {
   return path.resolve(app.getPath('userData'), 'offline-vault');
@@ -283,246 +349,9 @@ async function startLocalDistServer(distDir: string): Promise<string> {
   throw lastError instanceof Error ? lastError : new Error('Unable to start local static server');
 }
 
-function extractJwtNonce(idToken: string): string | null {
-  try {
-    const parts = idToken.split('.');
-    if (parts.length !== 3) return null;
-    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-    const payload = JSON.parse(payloadJson) as { nonce?: unknown };
-    return typeof payload.nonce === 'string' ? payload.nonce : null;
-  } catch {
-    return null;
-  }
-}
-
-function exchangeGoogleOAuthCode(params: {
-  code: string;
-  codeVerifier: string;
-  redirectUri: string;
-  clientId: string;
-}): Promise<{ id_token?: string; access_token?: string; error?: string; error_description?: string }> {
-  return new Promise((resolve, reject) => {
-    const form = new URLSearchParams({
-      code: params.code,
-      client_id: params.clientId,
-      redirect_uri: params.redirectUri,
-      grant_type: 'authorization_code',
-      code_verifier: params.codeVerifier,
-    });
-
-    const body = form.toString();
-    const req = https.request(
-      'https://oauth2.googleapis.com/token',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': Buffer.byteLength(body),
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            resolve(parsed);
-          } catch (err) {
-            reject(err);
-          }
-        });
-      }
-    );
-    req.on('error', reject);
-    req.write(body);
-    req.end();
-  });
-}
-
-function runNativeGoogleOAuthFlow(params: {
-  clientId: string;
-}): Promise<{ ok: boolean; idToken?: string; accessToken?: string; code?: string; error?: string }> {
-  if (activeOAuthServer) {
-    return Promise.resolve({
-      ok: false,
-      code: 'oauth-in-progress',
-      error: 'A Google sign-in session is already open in your browser.',
-    });
-  }
-
-  return new Promise((resolve) => {
-    const state = crypto.randomBytes(32).toString('base64url');
-    const nonce = crypto.randomBytes(32).toString('base64url');
-    const codeVerifier = crypto.randomBytes(32).toString('base64url');
-    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-
-    let settled = false;
-    let timeoutHandle: NodeJS.Timeout | null = null;
-
-    const cleanup = () => {
-      if (timeoutHandle) {
-        clearTimeout(timeoutHandle);
-        timeoutHandle = null;
-      }
-      if (activeOAuthServer) {
-        activeOAuthServer.close();
-        activeOAuthServer = null;
-      }
-    };
-
-    const finish = (result: {
-      ok: boolean;
-      idToken?: string;
-      accessToken?: string;
-      code?: string;
-      error?: string;
-    }) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
-      }
-      resolve(result);
-    };
-
-    const server = http.createServer(async (req, res) => {
-      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-      if (reqUrl.pathname !== '/oauth2/callback') {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Not Found');
-        return;
-      }
-
-      const returnedState = reqUrl.searchParams.get('state') || '';
-      const expectedBuf = Buffer.from(state, 'utf8');
-      const actualBuf = Buffer.from(returnedState, 'utf8');
-      const stateValid =
-        expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
-
-      const oauthError = reqUrl.searchParams.get('error');
-      const code = reqUrl.searchParams.get('code');
-
-      if (!stateValid || oauthError || !code) {
-        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(
-          '<!doctype html><html><body style="font-family:system-ui;padding:32px;text-align:center;"><h2>Sign-in did not complete</h2><p>You may close this browser tab and return to FikraLab.</p></body></html>'
-        );
-        finish({
-          ok: false,
-          code: oauthError === 'access_denied' ? 'oauth-canceled' : 'oauth-failed',
-          error: oauthError || 'OAuth state validation failed.',
-        });
-        return;
-      }
-
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        '<!doctype html><html><body style="font-family:system-ui;padding:32px;text-align:center;"><h2>Signed in to FikraLab</h2><p>You may close this browser tab and return to the FikraLab desktop app.</p></body></html>'
-      );
-
-      try {
-        const addr = server.address();
-        const port = addr && typeof addr !== 'string' ? addr.port : 0;
-        const redirectUri = `http://127.0.0.1:${port}/oauth2/callback`;
-        const tokens = await exchangeGoogleOAuthCode({
-          code,
-          codeVerifier,
-          redirectUri,
-          clientId: params.clientId,
-        });
-        if (!tokens.id_token) {
-          finish({
-            ok: false,
-            code: 'oauth-token-failed',
-            error: tokens.error_description || tokens.error || 'Missing ID token from Google.',
-          });
-          return;
-        }
-        const tokenNonce = extractJwtNonce(tokens.id_token);
-        const expectedNonceBuf = Buffer.from(nonce, 'utf8');
-        const actualNonceBuf = Buffer.from(tokenNonce || '', 'utf8');
-        const nonceValid =
-          Boolean(tokenNonce) &&
-          expectedNonceBuf.length === actualNonceBuf.length &&
-          crypto.timingSafeEqual(expectedNonceBuf, actualNonceBuf);
-        if (!nonceValid) {
-          finish({
-            ok: false,
-            code: 'oauth-nonce-mismatch',
-            error: 'Google ID token nonce validation failed.',
-          });
-          return;
-        }
-        finish({
-          ok: true,
-          idToken: tokens.id_token,
-          accessToken: tokens.access_token,
-        });
-      } catch (err) {
-        finish({
-          ok: false,
-          code: 'oauth-token-failed',
-          error: err instanceof Error ? err.message : 'Token exchange failed.',
-        });
-      }
-    });
-
-    server.on('error', (err) => {
-      finish({
-        ok: false,
-        code: 'oauth-server-error',
-        error: err.message,
-      });
-    });
-
-    server.listen(0, '127.0.0.1', async () => {
-      activeOAuthServer = server;
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        finish({ ok: false, code: 'oauth-server-error', error: 'Failed to bind loopback callback port.' });
-        return;
-      }
-
-      const redirectUri = `http://127.0.0.1:${addr.port}/oauth2/callback`;
-      const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      authUrl.searchParams.set('client_id', params.clientId);
-      authUrl.searchParams.set('redirect_uri', redirectUri);
-      authUrl.searchParams.set('response_type', 'code');
-      authUrl.searchParams.set('scope', 'openid email profile');
-      authUrl.searchParams.set('state', state);
-      authUrl.searchParams.set('nonce', nonce);
-      authUrl.searchParams.set('code_challenge', codeChallenge);
-      authUrl.searchParams.set('code_challenge_method', 'S256');
-      authUrl.searchParams.set('prompt', 'select_account');
-
-      const trusted = parseTrustedExternalUrl(authUrl.toString());
-      if (!trusted) {
-        finish({ ok: false, code: 'oauth-invalid-url', error: 'Invalid OAuth URL.' });
-        return;
-      }
-
-      timeoutHandle = setTimeout(() => {
-        finish({ ok: false, code: 'oauth-timeout', error: 'Google sign-in timed out.' });
-      }, 3 * 60 * 1000);
-
-      try {
-        await shell.openExternal(trusted.toString());
-      } catch (err) {
-        finish({
-          ok: false,
-          code: 'oauth-browser-error',
-          error: err instanceof Error ? err.message : 'Unable to open system browser.',
-        });
-      }
-    });
-  });
-}
-
 async function createMainWindow() {
   const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
-  const iconPath = path.resolve(__dirname, '../public/images/appicon.png');
+  const windowIcon = resolveDesktopWindowIcon();
 
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -530,7 +359,7 @@ async function createMainWindow() {
     minWidth: 960,
     minHeight: 680,
     title: 'FikraLab',
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: windowIcon,
     frame: process.platform === 'darwin',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}),
     autoHideMenuBar: true,
@@ -545,6 +374,10 @@ async function createMainWindow() {
     },
   });
 
+  if (windowIcon && process.platform !== 'darwin') {
+    mainWindow.setIcon(windowIcon);
+  }
+
   if (process.platform !== 'darwin') {
     mainWindow.setMenuBarVisibility(false);
   }
@@ -556,10 +389,20 @@ async function createMainWindow() {
       mainWindow.isMaximized() || mainWindow.isFullScreen()
     );
   };
+  const broadcastFullscreenState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('fikralab:window-fullscreen-changed', mainWindow.isFullScreen());
+  };
   mainWindow.on('maximize', broadcastMaximizeState);
   mainWindow.on('unmaximize', broadcastMaximizeState);
-  mainWindow.on('enter-full-screen', broadcastMaximizeState);
-  mainWindow.on('leave-full-screen', broadcastMaximizeState);
+  mainWindow.on('enter-full-screen', () => {
+    broadcastMaximizeState();
+    broadcastFullscreenState();
+  });
+  mainWindow.on('leave-full-screen', () => {
+    broadcastMaximizeState();
+    broadcastFullscreenState();
+  });
 
   // Never open embedded popup windows; forward only strictly allowlisted HTTPS hosts to OS browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -584,6 +427,11 @@ async function createMainWindow() {
     if (trusted) {
       void shell.openExternal(trusted.toString());
     }
+  });
+
+  mainWindow.on('closed', () => {
+    cancelNativeGoogleOAuthFlow();
+    mainWindow = null;
   });
 
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
@@ -662,29 +510,38 @@ function getBakedDesktopGoogleClientId(): string {
 
 ipcMain.handle('fikralab:google-sign-in', async (event) => {
   assertTrustedIpcSender(event);
-  const clientId =
-    process.env.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID?.trim() || getBakedDesktopGoogleClientId();
-
-  if (!clientId) {
+  const resolved = resolveDesktopGoogleClientId(getBakedDesktopGoogleClientId());
+  if (!resolved.ok) {
     return {
       ok: false,
-      code: 'desktop-oauth-unconfigured',
-      error:
-        'Desktop Google Sign-In requires a Google Cloud "Desktop app" OAuth 2.0 Client ID configured via FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID for native browser PKCE loopback sign-in.',
+      code: resolved.code,
+      error: resolved.error,
     };
   }
 
   return runNativeGoogleOAuthFlow({
-    clientId,
+    clientId: resolved.clientId,
+    getMainWindow: () => mainWindow,
+    parseTrustedExternalUrl,
   });
+});
+
+ipcMain.handle('fikralab:google-sign-in-cancel', (event) => {
+  assertTrustedIpcSender(event);
+  return { ok: cancelNativeGoogleOAuthFlow() };
 });
 
 ipcMain.handle('fikralab:offline-get-session', async (event) => {
   assertTrustedIpcSender(event);
+  const sessionPath = resolveVaultFilePath('last-session.json');
   try {
-    const sessionPath = resolveVaultFilePath('last-session.json');
     const raw = await fs.promises.readFile(sessionPath, 'utf8');
-    return JSON.parse(raw) as unknown;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isEligibleDesktopOfflineSession(parsed)) {
+      await fs.promises.unlink(sessionPath).catch(() => undefined);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -700,6 +557,10 @@ ipcMain.handle('fikralab:offline-set-session', async (event, session: unknown | 
       // ignore if file does not exist
     }
     return;
+  }
+  if (!isEligibleDesktopOfflineSession(session)) {
+    await fs.promises.unlink(sessionPath).catch(() => undefined);
+    throw new Error('Ineligible or unverified session cannot be cached');
   }
   const serialized = JSON.stringify(session);
   if (Buffer.byteLength(serialized, 'utf8') > MAX_SESSION_BYTES) {
@@ -767,12 +628,28 @@ ipcMain.handle('fikralab:window-toggle-maximize', (event) => {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (mainWindow.isFullScreen()) {
     mainWindow.setFullScreen(false);
-  } else if (mainWindow.isMaximized()) {
+    return mainWindow.isMaximized();
+  }
+  if (mainWindow.isMaximized()) {
     mainWindow.unmaximize();
   } else {
     mainWindow.maximize();
   }
-  return mainWindow.isMaximized() || mainWindow.isFullScreen();
+  return mainWindow.isMaximized();
+});
+
+ipcMain.handle('fikralab:window-toggle-fullscreen', (event) => {
+  assertTrustedIpcSender(event);
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const next = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(next);
+  return next;
+});
+
+ipcMain.handle('fikralab:window-is-fullscreen', (event) => {
+  assertTrustedIpcSender(event);
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  return mainWindow.isFullScreen();
 });
 
 ipcMain.handle('fikralab:window-close', (event) => {
@@ -905,9 +782,9 @@ ipcMain.handle('fikralab:updater-get-state', (event) => {
   return getUpdaterState();
 });
 
-ipcMain.handle('fikralab:updater-check-now', async (event) => {
+ipcMain.handle('fikralab:updater-check-now', async (event, silent?: boolean) => {
   assertTrustedIpcSender(event);
-  return checkForUpdates(false);
+  return checkForUpdates(Boolean(silent));
 });
 
 ipcMain.handle('fikralab:updater-download-now', async (event) => {
@@ -915,9 +792,9 @@ ipcMain.handle('fikralab:updater-download-now', async (event) => {
   return downloadAvailableUpdate();
 });
 
-ipcMain.handle('fikralab:updater-install-restart', (event) => {
+ipcMain.handle('fikralab:updater-install-restart', async (event) => {
   assertTrustedIpcSender(event);
-  return installUpdateAndRestart();
+  return await installUpdateAndRestart();
 });
 
 ipcMain.handle('fikralab:updater-set-auto-download', (event, enabled: boolean) => {
@@ -938,10 +815,7 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   disposeDesktopUpdater();
-  if (activeOAuthServer) {
-    activeOAuthServer.close();
-    activeOAuthServer = null;
-  }
+  cancelNativeGoogleOAuthFlow();
   if (staticServer) {
     staticServer.close();
     staticServer = null;

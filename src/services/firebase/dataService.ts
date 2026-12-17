@@ -50,7 +50,7 @@ import {
   upsertCachedEntity,
   type OfflineEntityType,
 } from '../offline/offlineStore';
-import { db, isBrowserOnline, isOfflineOrNetworkError } from './config';
+import { auth, db, isBrowserOnline, isOfflineOrNetworkError } from './config';
 import { handleFirestoreError, OperationType } from './errors';
 
 function sanitizePersistedLogoUrl(rawUrl?: string): string {
@@ -1763,7 +1763,13 @@ let activeSyncPromise: Promise<{ synced: number; remaining: number }> | null = n
 export async function syncPendingOfflineChanges(
   uid: string
 ): Promise<{ synced: number; remaining: number }> {
-  if (!uid || !isBrowserOnline()) {
+  if (
+    !uid ||
+    !isBrowserOnline() ||
+    !auth.currentUser ||
+    auth.currentUser.uid !== uid ||
+    !auth.currentUser.emailVerified
+  ) {
     return { synced: 0, remaining: getPendingOps(uid).length };
   }
   if (activeSyncPromise) {

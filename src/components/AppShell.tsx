@@ -62,6 +62,7 @@ import { useI18n } from '../i18n';
 import { SUPPORTED_LANGUAGES } from '../i18n/types';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useWindowTitlebarActive } from './WindowTitlebar';
 
 export interface SidebarMetrics {
   clientsCount: number;
@@ -163,6 +164,7 @@ export function AppShell({
     () => activeRoute === 'quote-builder'
   );
   const isElectron = isElectronRuntime();
+  const titlebarActive = useWindowTitlebarActive();
 
   useEffect(() => {
     setDevisExpanded(activeRoute === 'quote-builder');
@@ -1178,15 +1180,17 @@ export function AppShell({
                     </select>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleToggleTheme}
-                    title={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-                    aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-                    className="min-h-[38px] min-w-[38px] p-2 text-slate-700 dark:text-amber-400 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 rounded-xl flex items-center justify-center transition-colors shrink-0"
-                  >
-                    {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                  </button>
+                  {!titlebarActive && (
+                    <button
+                      type="button"
+                      onClick={handleToggleTheme}
+                      title={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                      aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                      className="min-h-[38px] min-w-[38px] p-2 text-slate-700 dark:text-amber-400 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 rounded-xl flex items-center justify-center transition-colors shrink-0"
+                    >
+                      {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                    </button>
+                  )}
                 </div>
               )}
             </>
@@ -1382,15 +1386,17 @@ export function AppShell({
             </div>
 
             {/* Light / Dark Theme Toggle */}
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              title={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-              aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-              className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 dark:hover:border-amber-500/80 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors shrink-0"
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
+            {!titlebarActive && (
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                title={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 dark:hover:border-amber-500/80 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors shrink-0"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            )}
 
             <PWAInstallButton compact />
 

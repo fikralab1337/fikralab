@@ -22,7 +22,11 @@ import {
   unlockBootAudio,
   wasRecentlyReloaded,
 } from './core/bootReload';
-import { isElectronRuntime } from './core/platform';
+import {
+  isOfficialGmailAddress,
+  validateAuthenticatedAccountEligibility,
+} from './core/emailPolicy';
+import { getDesktopBridge, isElectronRuntime } from './core/platform';
 import { loadSavedQrCodes } from './core/qrStorage';
 import { loadUserResumes } from './core/resumeStorage';
 import {
@@ -61,11 +65,13 @@ import {
   deleteCurrentUserAccount,
   ensureUserProfile,
   getDesktopOfflineSession,
+  isVerificationHandshakeActive,
   recordUserToolActivity,
   resetPasswordForEmail,
   saveUserPreferences,
   signInWithEmail,
   signInWithGoogle,
+  signOutUnverifiedUser,
   signOutUser,
   signUpWithEmail,
   subscribeCurrentUserProfile,
@@ -108,7 +114,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecordPaymentModal } from './components/RecordPaymentModal';
 import { UpdatePromptBanner } from './components/UpdatePromptBanner';
-import { WindowTitlebar } from './components/WindowTitlebar';
+import { WhatsNewModal } from './components/WhatsNewModal';
+import { WindowTitlebar, useWindowTitlebarActive } from './components/WindowTitlebar';
 import { AdminScreen } from './screens/AdminScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { ClientsScreen } from './screens/ClientsScreen';
@@ -184,6 +191,7 @@ function readInitialMediaLaunchParams(): InitialMediaLaunchParams {
 function WorkspaceApp() {
   const { t, language, setLanguage } = useI18n();
   const { theme, setTheme } = useTheme();
+  const titlebarActive = useWindowTitlebarActive();
 
   const [authReady, setAuthReady] = useState(false);
   const [bootOverlayOpen, setBootOverlayOpen] = useState<boolean>(
@@ -218,6 +226,8 @@ function WorkspaceApp() {
   );
   const [dataLoading, setDataLoading] = useState(false);
   const startupAppliedForUidRef = useRef<string | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   useEffect(() => {
     const syncQrParam = () => setPublicQrId(readPublicQrParam());
@@ -379,7 +389,14 @@ function WorkspaceApp() {
       if (!firebaseUser) {
         if (!isBrowserOnline()) {
           const offlineSession = await getDesktopOfflineSession();
-          if (offlineSession && !offlineSession.disabled) {
+          if (
+            offlineSession &&
+            !offlineSession.disabled &&
+            offlineSession.emailVerified !== false &&
+            (offlineSession.authProvider === 'google' ||
+              offlineSession.authProvider === undefined ||
+              isOfficialGmailAddress(offlineSession.email))
+          ) {
             await initOfflineVaultForUser(offlineSession.uid);
             setDisabledAccount(false);
             setAuthError(null);
@@ -405,8 +422,46 @@ function WorkspaceApp() {
         return;
       }
 
+      if (isVerificationHandshakeActive()) {
+        setUserProfile(null);
+        setQuotes([]);
+        setInvoices([]);
+        setPayments([]);
+        setClients([]);
+        setLibraryItems([]);
+        setAuthReady(true);
+        return;
+      }
+
+      if (!firebaseUser.emailVerified && isBrowserOnline()) {
+        await firebaseUser.reload().catch(() => undefined);
+      }
+
+      const activeUser = auth.currentUser ?? firebaseUser;
+      const eligibility = validateAuthenticatedAccountEligibility(activeUser);
+      if (!eligibility.ok) {
+        setUserProfile(null);
+        setQuotes([]);
+        setInvoices([]);
+        setPayments([]);
+        setClients([]);
+        setLibraryItems([]);
+        await signOutUnverifiedUser();
+        setAuthError(
+          eligibility.reason === 'gmail-only'
+            ? tRef.current.auth.validationGmailOnly
+            : tRef.current.auth.emailNotVerifiedHint
+        );
+        setAuthReady(true);
+        return;
+      }
+
+      if (isBrowserOnline()) {
+        await activeUser.getIdToken(true).catch(() => undefined);
+      }
+
       try {
-        const profile = await ensureUserProfile(firebaseUser, {
+        const profile = await ensureUserProfile(activeUser, {
           language,
           theme,
           currency: 'MAD',
@@ -442,7 +497,18 @@ function WorkspaceApp() {
 
         await loadWorkspaceData(profile.uid);
       } catch (err) {
-        setAuthError(parseUserFriendlyError(err));
+        const code = getFirebaseAuthErrorCode(err);
+        if (code === 'auth/email-not-verified' || code === 'auth/gmail-only-required') {
+          await signOutUnverifiedUser();
+          setUserProfile(null);
+          setAuthError(
+            code === 'auth/gmail-only-required'
+              ? tRef.current.auth.validationGmailOnly
+              : tRef.current.auth.emailNotVerifiedHint
+          );
+        } else {
+          setAuthError(parseUserFriendlyError(err));
+        }
       } finally {
         setAuthReady(true);
       }
@@ -452,7 +518,13 @@ function WorkspaceApp() {
   }, [loadWorkspaceData]);
 
   const handleSyncNow = useCallback(async () => {
-    if (!userProfile || !isOnline || !auth.currentUser || auth.currentUser.uid !== userProfile.uid) {
+    if (
+      !userProfile ||
+      !isOnline ||
+      !auth.currentUser ||
+      auth.currentUser.uid !== userProfile.uid ||
+      !auth.currentUser.emailVerified
+    ) {
       return;
     }
     setSyncingNow(true);
@@ -577,6 +649,25 @@ function WorkspaceApp() {
       if (code === 'auth/desktop-oauth-unconfigured') {
         return t.auth.desktopOauthUnconfiguredHint;
       }
+      if (code === 'auth/desktop-oauth-invalid-config') {
+        const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+        return `${t.auth.desktopOauthInvalidConfigHint}${detail}`;
+      }
+      if (code === 'auth/desktop-oauth-canceled') {
+        return t.auth.desktopOauthCanceledHint;
+      }
+      if (code === 'auth/desktop-oauth-timeout') {
+        return t.auth.desktopOauthTimeoutHint;
+      }
+      if (code === 'auth/desktop-oauth-in-progress') {
+        return t.auth.desktopOauthInProgressHint;
+      }
+      if (code === 'auth/desktop-oauth-blocked') {
+        return t.auth.desktopOauthBlockedHint;
+      }
+      if (code === 'auth/desktop-oauth-failed') {
+        return t.auth.desktopOauthFailedHint;
+      }
       if (code === 'auth/operation-not-allowed') {
         return mode === 'email' ? t.auth.emailPasswordDisabledHint : t.auth.providerDisabledHint;
       }
@@ -585,6 +676,9 @@ function WorkspaceApp() {
       }
       if (code === 'auth/unauthorized-domain') {
         return t.auth.unauthorizedDomainHint;
+      }
+      if (code === 'auth/invalid-credential' && mode === 'google') {
+        return t.auth.desktopGoogleCredentialInvalidHint;
       }
       if (
         code === 'auth/invalid-credential' ||
@@ -598,6 +692,12 @@ function WorkspaceApp() {
       }
       if (code === 'auth/weak-password') {
         return t.auth.weakPasswordHint;
+      }
+      if (code === 'auth/gmail-only-required') {
+        return t.auth.validationGmailOnly;
+      }
+      if (code === 'auth/email-not-verified') {
+        return mode === 'google' ? t.auth.emailVerificationRequired : t.auth.emailNotVerifiedHint;
       }
       if (code === 'auth/invalid-email') {
         return t.auth.invalidEmailHint;
@@ -626,6 +726,10 @@ function WorkspaceApp() {
     }
   };
 
+  const handleCancelGoogleSignIn = () => {
+    void getDesktopBridge()?.cancelGoogleSignIn?.();
+  };
+
   const handleEmailSignIn = async (email: string, password: string): Promise<boolean> => {
     setSigningIn(true);
     setAuthError(null);
@@ -645,16 +749,16 @@ function WorkspaceApp() {
     fullName: string,
     email: string,
     password: string
-  ): Promise<boolean> => {
+  ): Promise<{ ok: boolean; verificationRequired?: boolean; email?: string }> => {
     setSigningIn(true);
     setAuthError(null);
     setDisabledAccount(false);
     try {
-      await signUpWithEmail(fullName, email, password);
-      return true;
+      const res = await signUpWithEmail(fullName, email, password);
+      return { ok: true, verificationRequired: res.verificationRequired, email: res.email };
     } catch (err) {
       setAuthError(mapAuthErrorMessage(err, 'email'));
-      return false;
+      return { ok: false };
     } finally {
       setSigningIn(false);
     }
@@ -1136,6 +1240,7 @@ function WorkspaceApp() {
         onThemeToggle={handleTitlebarThemeToggle}
       />
       <UpdatePromptBanner />
+      <WhatsNewModal />
       <AnimatePresence mode="wait">
       {topViewKey === 'loading' && (
         <motion.div
@@ -1209,6 +1314,7 @@ function WorkspaceApp() {
             isOnline={isOnline}
             maintenanceActive={maintenanceConfig.enabled}
             onGoogleSignIn={handleGoogleSignIn}
+            onCancelGoogleSignIn={handleCancelGoogleSignIn}
             onEmailSignIn={handleEmailSignIn}
             onEmailSignUp={handleEmailSignUp}
             onResetPassword={handleResetPassword}
@@ -1282,30 +1388,59 @@ function WorkspaceApp() {
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-                className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
+              {!titlebarActive && (
+                <button
+                  type="button"
+                  onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                  aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                  className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
+                >
+                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+              )}
 
               <PWAInstallButton compact />
 
               {isOnline && (
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={handleGoogleSignIn}
-                  className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap"
-                >
-                  <LogIn className="w-3.5 h-3.5 shrink-0" />
-                  <span>{signingIn ? t.auth.signingIn : t.auth.continueWithGoogle}</span>
-                </button>
+                <div className="hidden sm:inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={handleGoogleSignIn}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap"
+                  >
+                    <LogIn className="w-3.5 h-3.5 shrink-0" />
+                    <span>{signingIn ? t.auth.signingIn : t.auth.continueWithGoogle}</span>
+                  </button>
+                  {signingIn && isElectronRuntime() && (
+                    <button
+                      type="button"
+                      onClick={handleCancelGoogleSignIn}
+                      className="inline-flex items-center min-h-[36px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 rounded-xl transition-colors whitespace-nowrap"
+                    >
+                      {t.auth.cancelGoogleSignIn}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </header>
+
+          {authError && (
+            <div
+              role="alert"
+              className="no-print px-4 sm:px-6 lg:px-8 py-2.5 bg-rose-50/95 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-3"
+            >
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="font-semibold underline shrink-0"
+              >
+                {t.common.close}
+              </button>
+            </div>
+          )}
 
           {!isOnline && (
             <div className="no-print px-4 sm:px-6 lg:px-8 py-2 bg-amber-50/90 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">

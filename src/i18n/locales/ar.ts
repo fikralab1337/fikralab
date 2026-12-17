@@ -31,6 +31,8 @@ export const ar: TranslationDictionary = {
     minimize: 'تصغير',
     maximize: 'تكبير',
     restore: 'استعادة',
+    fullscreen: 'ملء الشاشة',
+    exitFullscreen: 'إنهاء ملء الشاشة',
     close: 'إغلاق',
   },
   nav: {
@@ -69,6 +71,15 @@ export const ar: TranslationDictionary = {
     popupBlockedHint: 'تم حظر نافذة تسجيل الدخول أو إغلاقها. يرجى السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.',
     unauthorizedDomainHint: 'هذا النطاق غير مصرح به في Firebase Authentication. أضفه ضمن النطاقات المصرح بها.',
     desktopOauthUnconfiguredHint: 'يتطلب تسجيل الدخول على سطح المكتب فتح متصفح النظام عبر معرف عميل OAuth لسطح المكتب في Google Cloud (FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID)، وهو غير مهيأ بعد.',
+    desktopOauthInvalidConfigHint: 'إعدادات تسجيل الدخول عبر Google لسطح المكتب غير صالحة. تأكد من أن FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID هو معرف عميل OAuth من نوع «تطبيق سطح المكتب» (*.apps.googleusercontent.com).',
+    desktopOauthCanceledHint: 'تم إلغاء تسجيل الدخول عبر Google قبل إكماله. اضغط على المتابعة باستخدام Google للمحاولة مرة أخرى.',
+    desktopOauthTimeoutHint: 'انتهت مهلة انتظار تسجيل الدخول عبر Google في المتصفح. يرجى المحاولة مرة أخرى.',
+    desktopOauthInProgressHint: 'توجد جلسة تسجيل دخول عبر Google مفتوحة بالفعل في المتصفح. أكملها أو قم بإلغائها أولاً.',
+    desktopOauthBlockedHint: 'حظر Google طلب تسجيل الدخول بسبب قيود شاشة موافقة OAuth أو سياسة المؤسسة.',
+    desktopOauthFailedHint: 'تعذر إتمام تسجيل الدخول عبر Google لسطح المكتب. يرجى التحقق من الاتصال والمحاولة مرة أخرى.',
+    desktopGoogleCredentialInvalidHint: 'نجح تسجيل الدخول في المتصفح، لكن Firebase Authentication رفض الرمز المميز. تأكد من أن معرف عميل سطح المكتب تابع لمشروع Firebase نفسه.',
+    desktopWaitingBrowserHint: 'أكمل تسجيل الدخول في متصفح النظام…',
+    cancelGoogleSignIn: 'إلغاء',
     genericSignInError: 'تعذر إتمام تسجيل الدخول. تحقق من الاتصال وإعدادات Firebase.',
     emailVerificationRequired: 'يلزم بريد إلكتروني موثق لحفظ البيانات.',
     offlineFirstLoginTitle: 'الاتصال بالإنترنت مطلوب لأول تسجيل دخول',
@@ -82,7 +93,7 @@ export const ar: TranslationDictionary = {
     fullNameLabel: 'الاسم الكامل',
     fullNamePlaceholder: 'أمين بنعلي',
     emailLabel: 'البريد الإلكتروني',
-    emailPlaceholder: 'you@company.com',
+    emailPlaceholder: 'you@gmail.com',
     passwordLabel: 'كلمة المرور',
     passwordPlaceholder: 'أدخل كلمة المرور',
     confirmPasswordLabel: 'تأكيد كلمة المرور',
@@ -110,6 +121,11 @@ export const ar: TranslationDictionary = {
     passwordsMismatch: 'كلمتا المرور غير متطابقتين',
     validationNameRequired: 'يرجى إدخال اسمك الكامل.',
     validationEmailInvalid: 'يرجى إدخال بريد إلكتروني صحيح.',
+    validationGmailOnly: 'يُسمح فقط باستخدام حسابات @gmail.com الرسمية.',
+    gmailOnlyHint: 'مطلوب بريد إلكتروني رسمي ينتهي بـ @gmail.com',
+    emailNotVerifiedHint: 'يرجى تأكيد بريدك الإلكتروني أولاً. أرسلنا رابط التفعيل إلى بريدك في Gmail—اضغط عليه ثم سجّل الدخول.',
+    verificationSentTitle: 'تم إرسال رابط التفعيل',
+    verificationSentBody: 'افتح بريد Gmail الخاص بك واضغط على رابط التفعيل المرسل إلى',
     validationPasswordMin: 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.',
     validationPasswordMismatch: 'كلمتا المرور غير متطابقتين.',
     invalidCredentialsHint: 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تأكد من بياناتك وحاول مجدداً.',
@@ -2689,18 +2705,36 @@ export const ar: TranslationDictionary = {
       win4Title: 'إكمال الإعداد وتسجيل الدخول مرة واحدة',
       win4Body:
         'أكمل خطوات التثبيت السريعة (أو افتح النسخة المحمولة مباشرة)، ثم سجل الدخول مرة واحدة أثناء الاتصال بالإنترنت لتفعيل العمل دون إنترنت.',
-      linux1Title: 'اختيار AppImage أو .deb حسب التوزيعة',
+      linux1Title: 'تجهيز توزيعة Linux قبل التثبيت (المكتبات الأساسية)',
       linux1Body:
-        'نزّل FikraLab-Linux-x64.AppImage لأي توزيعة (Fedora أو Arch أو Manjaro أو Ubuntu)، أو FikraLab-Linux-x64.deb لأنظمة Debian / Ubuntu.',
-      linux2Title: 'تشغيل ملف AppImage (شامل لجميع التوزيعات)',
+        'افتح الطرفية (Ctrl + Alt + T)، ثم اختر توزيعـتك بالأسفل ونفّذ أمر التجهيز أولاً لتحديث الحزم وتثبيت مكتبة FUSE المطلوبة لتشغيل AppImage وتطبيقات سطح المكتب:',
+      linuxPrepSudoHint:
+        'ملاحظة: عند طلب كلمة مرور sudo في الطرفية، لا يُظهر لينكس أي نجوم أثناء الكتابة للأمان — اكتب كلمة المرور ثم اضغط Enter.',
+      linux2Title: 'تثبيت حزمة .deb (لأنظمة Ubuntu / Debian / Mint / Pop!_OS)',
       linux2Body:
-        'انقر بالزر الأيمن -> الخصائص -> الأذونات -> فعّل «السماح بتشغيل الملف كبرنامج»، أو نفّذ هذا الأمر داخل مجلد التنزيلات:',
-      linux3Title: 'أو تثبيت حزمة .deb (لأنظمة Ubuntu / Debian)',
+        'الخيار الموصى به لأنظمة Debian و Ubuntu لأنه يثبّت التطبيق وأيقونته مباشرة في قائمة التطبيقات. نفّذ الأمر داخل مجلد التنزيلات (استخدم الأمر الثاني فقط عند الحاجة لإصلاح الاعتماديات):',
+      linux3Title: 'أو تشغيل ملف AppImage الشامل (Fedora / Arch / أي توزيعة)',
       linux3Body:
-        'اضغط مرتين على ملف .deb لفتحه في متجر البرامج، أو ثبّته مباشرة من الطرفية:',
-      linux4Title: 'تشغيل FikraLab لسطح المكتب',
+        'للتوزيعات الأخرى أو الاستخدام المحمول، امنح الملف صلاحية التشغيل ثم شغّله. على Ubuntu 24.04+ إذا منع AppArmor التشغيل، استخدم الأمر البديل أو ثبّت حزمة .deb أعلاه:',
+      linux4Title: 'التحقق من SHA-256 وتحديث ذاكرة الأيقونات (اختياري)',
       linux4Body:
-        'افتح FikraLab من قائمة التطبيقات (أو عبر ./FikraLab-Linux-x64.AppImage) وسجل الدخول مرة واحدة للعمل بعدها دون إنترنت.',
+        'تحقق من بصمة الملف مقارنة بملف SHA256SUMS.txt قبل التشغيل، أو حدّث ذاكرة الأيقونات إذا لم تظهر أيقونة FikraLab مباشرة بعد تثبيت حزمة .deb:',
+      linux5Title: 'تشغيل FikraLab لسطح المكتب وتسجيل الدخول مرة واحدة',
+      linux5Body:
+        'افتح FikraLab من قائمة التطبيقات أو شغّله مباشرة من الطرفية، ثم سجّل الدخول مرة واحدة أثناء الاتصال لتظل أدواتك وملفاتك متاحة دون إنترنت.',
+      distroUbuntu24: 'Ubuntu 24.04+ / Debian / Mint 22',
+      distroUbuntu22: 'Ubuntu 20.04–22.04 / Pop!_OS',
+      distroFedora: 'Fedora / Nobara / RHEL',
+      distroArch: 'Arch / Manjaro / Endeavour',
+      distroOpenSuse: 'openSUSE Leap / Tumbleweed',
+      cmdPrepLabel: 'تجهيز التوزيعة وتثبيت FUSE',
+      cmdInstallDebLabel: 'تثبيت حزمة .deb من مجلد التنزيلات',
+      cmdFixDepsLabel: 'إصلاح الحزم الناقصة (عند الحاجة فقط)',
+      cmdRunAppImageLabel: 'منح صلاحية التشغيل وتشغيل AppImage',
+      cmdSandboxAppImageLabel: 'تشغيل بديل على Ubuntu 24.04+ (AppArmor)',
+      cmdVerifyShaLabel: 'فحص سلامة الملف SHA-256',
+      cmdRefreshIconsLabel: 'تحديث ذاكرة أيقونات قائمة التطبيقات',
+      cmdLaunchTerminalLabel: 'تشغيل التطبيق المثبّت من الطرفية',
       mac1Title: 'إصدار macOS متوقف مؤقتاً قيد التجهيز',
       mac1Body:
         'نركز حالياً على استقرار إصدارات Windows و Linux أولاً، وسيتم تفعيل ملف macOS (.dmg) في تحديث قادم.',
@@ -2758,8 +2792,52 @@ export const ar: TranslationDictionary = {
     titlebarReadyBadge: 'تحديث جاهز',
     titlebarDownloadBadge: 'تحديث',
     portableDebHint:
-      'النسخة المحمولة وحزمة .deb تقومان بتنبيهك تلقائياً هنا وفتح رابط التنزيل المباشر.',
+      'النسخة المحمولة وحزمة .deb تتحققان من بصمة SHA-256 وتنزّلان التحديث داخل التطبيق وتفتحان المثبّت مباشرة.',
     pwaAutoHint:
       'نسخة الويب وتطبيق PWA يقومان بتحديث الملفات تلقائياً في الخلفية عند إعادة الفتح.',
+    sameVersionBadge: 'بناء أحدث',
+    newBuildAvailable: 'يتوفر بناء أحدث لهذا الإصدار',
+    whatsNewBtn: 'ما الجديد',
+    installInstallerBtn: 'تشغيل المثبّت',
+    statusReadyInstallerDesc:
+      'تم تنزيل الحزمة والتحقق منها داخل FikraLab. اضغط أدناه لتشغيل المثبّت.',
+  },
+  whatsNew: {
+    title: 'ما الجديد في FikraLab',
+    subtitle: 'أبرز المزايا، ملاحظات الإصدار القادم، ودليل التحديثات على سطح المكتب.',
+    incomingHeading: 'تفاصيل التحديث المتوفر',
+    installedHeading: 'أبرز ما في هذا الإصدار',
+    buildLabel: 'البناء',
+    publishedLabel: 'تاريخ النشر',
+    noRemoteNotes: 'لم يتم إرفاق ملاحظات إضافية لهذا البناء.',
+    viewOnGithub: 'عرض في GitHub Releases',
+    gotItBtn: 'حسناً',
+    justUpdatedBadge: 'مُحدّث',
+    highlights: [
+      {
+        title: 'تحديث تلقائي للإصدارات الجديدة ونفس الإصدار',
+        description:
+          'يكتشف الإصدارات الأعلى وإعادة البناء على نفس رقم الإصدار، يتحقق من البصمة الأمنية SHA-256، ويدعم التحديث داخل التطبيق لنسخ Windows وLinux.',
+        badge: 'التحديثات',
+      },
+      {
+        title: 'تسجيل دخول Google الأصلي لسطح المكتب',
+        description:
+          'تسجيل دخول آمن عبر متصفح النظام باستخدام OAuth 2.0 + PKCE دون تضمين أي مفاتيح سرية في التطبيق.',
+        badge: 'الحساب',
+      },
+      {
+        title: 'اعتماد حسابات Gmail الرسمية فقط',
+        description:
+          'يتطلب التسجيل بالبريد الإلكتروني حساب ‎@gmail.com‎ موثّقاً لمنع الحسابات الوهمية.',
+        badge: 'الأمان',
+      },
+      {
+        title: 'شريط عنوان موحّد وزر ملء الشاشة',
+        description:
+          'زر تبديل المظهر الموحّد، وزر مخصص لملء الشاشة مع تحكم سلس في نافذة التطبيق.',
+        badge: 'سطح المكتب',
+      },
+    ],
   },
 };

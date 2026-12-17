@@ -1,8 +1,27 @@
 import { spawnSync } from 'node:child_process';
+import dotenv from 'dotenv';
+import fs from 'node:fs';
 import path from 'node:path';
+
+for (const envFile of ['.env.local', '.env']) {
+  const envPath = path.resolve(process.cwd(), envFile);
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false, quiet: true });
+  }
+}
 
 const extraArgs = process.argv.slice(2).filter((arg) => arg !== '--pack');
 const isDirOnly = extraArgs.includes('--dir');
+
+const hasDesktopClientId = Boolean(
+  (process.env.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID || '').trim()
+);
+if (!hasDesktopClientId) {
+  console.warn(
+    '\n[desktop:build] Warning: FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID is not set in the environment or .env/.env.local.\n' +
+      '[desktop:build] The packaged desktop build will show a configuration notice on Google Sign-In until rebuilt with FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID.\n'
+  );
+}
 
 const steps = [
   {

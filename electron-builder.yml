@@ -9,10 +9,14 @@ publish:
   releaseType: release
 directories:
   output: release
+  buildResources: desktop-assets
 files:
   - dist/**/*
   - '!dist/assets/aistudio/**/*'
   - dist-electron/**/*
+  - desktop-assets/icon.ico
+  - desktop-assets/icon.png
+  - desktop-assets/icons/**/*
   - public/images/**/*
   - package.json
 win:
@@ -23,10 +27,13 @@ win:
     - target: portable
       arch:
         - x64
-  icon: public/images/appicon.png
+  icon: desktop-assets/icon.ico
   artifactName: ${productName}-Setup-Windows-${arch}.${ext}
 nsis:
   artifactName: ${productName}-Setup-Windows-${arch}.${ext}
+  installerIcon: desktop-assets/icon.ico
+  uninstallerIcon: desktop-assets/icon.ico
+  installerHeaderIcon: desktop-assets/icon.ico
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -40,7 +47,7 @@ portable:
 #   target:
 #     - dmg
 #   category: public.app-category.productivity
-#   icon: public/images/appicon.png
+#   icon: desktop-assets/icon.png
 #   artifactName: ${productName}-macOS-${arch}.${ext}
 linux:
   target:
@@ -51,8 +58,13 @@ linux:
       arch:
         - x64
   category: Office
-  icon: public/images/appicon.png
+  executableName: fikralab
+  icon: desktop-assets/icons
   syncDesktopName: true
+  desktop:
+    entry:
+      Icon: fikralab
+      StartupWMClass: fikralab
   maintainer: FikraLab <fikralab1337@gmail.com>
   synopsis: FikraLab Desktop Workspace
   description: Offline-first micro-tools workspace for PDFs, images, QR codes, developer utilities, resumes, and invoicing.

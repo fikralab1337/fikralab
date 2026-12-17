@@ -198,6 +198,8 @@ export interface UserProfile {
   photoURL?: string;
   role: 'user' | 'admin';
   disabled: boolean;
+  emailVerified?: boolean;
+  authProvider?: 'google' | 'password';
   preferences: UserPreferences;
   lastPlatform?: ClientPlatform;
   isOnline?: boolean;

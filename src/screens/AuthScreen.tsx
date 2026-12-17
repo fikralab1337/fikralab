@@ -20,6 +20,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { isOfficialGmailAddress, normalizeEmailAddress } from '../core/emailPolicy';
 import { isElectronRuntime } from '../core/platform';
 import { useTheme } from '../core/theme';
 import type { LanguageCode, ThemeMode } from '../core/types';
@@ -28,6 +29,7 @@ import { SUPPORTED_LANGUAGES } from '../i18n/types';
 import type { FirebaseConnectionStatus } from '../services/firebase/config';
 import { BrandLogo } from '../components/BrandLogo';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { useWindowTitlebarActive } from '../components/WindowTitlebar';
 import { DesktopDownloadScreen } from './DesktopDownloadScreen';
 
 export type AuthViewMode = 'signin' | 'signup' | 'reset';
@@ -40,8 +42,13 @@ interface AuthScreenProps {
   isOnline: boolean;
   maintenanceActive?: boolean;
   onGoogleSignIn: () => void | Promise<void>;
+  onCancelGoogleSignIn?: () => void;
   onEmailSignIn: (email: string, password: string) => Promise<boolean>;
-  onEmailSignUp: (fullName: string, email: string, password: string) => Promise<boolean>;
+  onEmailSignUp: (
+    fullName: string,
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; verificationRequired?: boolean; email?: string }>;
   onResetPassword: (email: string) => Promise<boolean>;
   onClearAuthError: () => void;
 }
@@ -426,6 +433,7 @@ export function AuthScreen({
   isOnline,
   maintenanceActive = false,
   onGoogleSignIn,
+  onCancelGoogleSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onResetPassword,
@@ -443,9 +451,11 @@ export function AuthScreen({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [resetSentEmail, setResetSentEmail] = useState<string | null>(null);
+  const [verificationSentEmail, setVerificationSentEmail] = useState<string | null>(null);
   const [shakeCount, setShakeCount] = useState(0);
   const [desktopModalOpen, setDesktopModalOpen] = useState(false);
   const isElectron = isElectronRuntime();
+  const titlebarActive = useWindowTitlebarActive();
 
   useEffect(() => {
     if (!desktopModalOpen) return;
@@ -477,6 +487,7 @@ export function AuthScreen({
     setMode(next);
     setLocalError(null);
     setResetSentEmail(null);
+    setVerificationSentEmail(null);
     onClearAuthError();
   };
 
@@ -485,13 +496,18 @@ export function AuthScreen({
     setLocalError(null);
     onClearAuthError();
     setResetSentEmail(null);
+    setVerificationSentEmail(null);
 
-    const trimmedEmail = email.trim();
+    const trimmedEmail = normalizeEmailAddress(email);
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (mode === 'reset') {
       if (!emailPattern.test(trimmedEmail)) {
         triggerValidationError(t.auth.validationEmailInvalid);
+        return;
+      }
+      if (!isOfficialGmailAddress(trimmedEmail)) {
+        triggerValidationError(t.auth.validationGmailOnly);
         return;
       }
       const ok = await onResetPassword(trimmedEmail);
@@ -512,6 +528,10 @@ export function AuthScreen({
         triggerValidationError(t.auth.validationEmailInvalid);
         return;
       }
+      if (!isOfficialGmailAddress(trimmedEmail)) {
+        triggerValidationError(t.auth.validationGmailOnly);
+        return;
+      }
       if (password.length < 6) {
         triggerValidationError(t.auth.validationPasswordMin);
         return;
@@ -520,9 +540,14 @@ export function AuthScreen({
         triggerValidationError(t.auth.validationPasswordMismatch);
         return;
       }
-      const ok = await onEmailSignUp(fullName.trim(), trimmedEmail, password);
-      if (!ok) {
+      const res = await onEmailSignUp(fullName.trim(), trimmedEmail, password);
+      if (!res.ok) {
         setShakeCount((c) => c + 1);
+      } else if (res.verificationRequired) {
+        setMode('signin');
+        setPassword('');
+        setConfirmPassword('');
+        setVerificationSentEmail(res.email || trimmedEmail);
       }
       return;
     }
@@ -530,6 +555,10 @@ export function AuthScreen({
     // Sign In
     if (!emailPattern.test(trimmedEmail)) {
       triggerValidationError(t.auth.validationEmailInvalid);
+      return;
+    }
+    if (!isOfficialGmailAddress(trimmedEmail)) {
+      triggerValidationError(t.auth.validationGmailOnly);
       return;
     }
     if (password.length < 6) {
@@ -593,47 +622,51 @@ export function AuthScreen({
             </select>
           </div>
 
-          {/* Mobile Light/Dark Toggle */}
-          <button
-            type="button"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-            className="sm:hidden min-h-[36px] min-w-[36px] p-2 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          {!titlebarActive && (
+            <>
+              {/* Mobile Light/Dark Toggle */}
+              <button
+                type="button"
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+                className="sm:hidden min-h-[36px] min-w-[36px] p-2 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
 
-          {/* Tablet / Laptop Segmented Light/Dark Switch */}
-          <div className="hidden sm:inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm p-0.5">
-            <button
-              type="button"
-              onClick={() => setTheme('light')}
-              aria-label={t.settings.themeLight}
-              aria-pressed={theme === 'light'}
-              className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                theme === 'light'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden lg:inline">{t.settings.themeLight}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme('dark')}
-              aria-label={t.settings.themeDark}
-              aria-pressed={theme === 'dark'}
-              className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                theme === 'dark'
-                  ? 'bg-slate-800 text-amber-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden lg:inline">{t.settings.themeDark}</span>
-            </button>
-          </div>
+              {/* Tablet / Laptop Segmented Light/Dark Switch */}
+              <div className="hidden sm:inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  aria-label={t.settings.themeLight}
+                  aria-pressed={theme === 'light'}
+                  className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                    theme === 'light'
+                      ? 'bg-amber-500 text-slate-950 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden lg:inline">{t.settings.themeLight}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  aria-label={t.settings.themeDark}
+                  aria-pressed={theme === 'dark'}
+                  className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                    theme === 'dark'
+                      ? 'bg-slate-800 text-amber-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden lg:inline">{t.settings.themeDark}</span>
+                </button>
+              </div>
+            </>
+          )}
 
           {!isElectron && (
             <button
@@ -841,6 +874,28 @@ export function AuthScreen({
                   </div>
                 </motion.div>
               )}
+
+              {verificationSentEmail && mode === 'signin' && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, height: 0 }}
+                  animate={{ opacity: 1, y: 0, height: 'auto' }}
+                  exit={{ opacity: 0, y: -4, height: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5 text-start">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">{t.auth.verificationSentTitle}</p>
+                      <p>
+                        {t.auth.verificationSentBody}{' '}
+                        <span className="font-mono font-semibold" dir="ltr">
+                          {verificationSentEmail}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
             </AnimatePresence>
 
             {/* Animated Interactive Form */}
@@ -915,6 +970,9 @@ export function AuthScreen({
                     className="w-full min-h-[44px] ps-10 pe-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50/75 dark:bg-slate-900/75 text-slate-950 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all text-start"
                   />
                 </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {t.auth.gmailOnlyHint}
+                </p>
               </div>
 
               {/* Password Field (Sign In & Sign Up) */}
@@ -1151,14 +1209,28 @@ export function AuthScreen({
                   whileTap={{ scale: 0.985 }}
                   onClick={() => {
                     setLocalError(null);
+                    setVerificationSentEmail(null);
                     onClearAuthError();
                     void onGoogleSignIn();
                   }}
                   className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/90 hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-55 text-slate-900 dark:text-slate-100 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors"
                 >
                   <GoogleMark />
-                  <span>{t.auth.continueWithGoogle}</span>
+                  <span>{signingIn ? t.auth.signingIn : t.auth.continueWithGoogle}</span>
                 </motion.button>
+
+                {signingIn && isElectron && onCancelGoogleSignIn && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                    <span className="truncate">{t.auth.desktopWaitingBrowserHint}</span>
+                    <button
+                      type="button"
+                      onClick={onCancelGoogleSignIn}
+                      className="font-semibold text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 shrink-0"
+                    >
+                      {t.auth.cancelGoogleSignIn}
+                    </button>
+                  </div>
+                )}
               </>
             )}
 

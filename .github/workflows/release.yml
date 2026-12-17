@@ -105,13 +105,17 @@ jobs:
       - name: Build production web bundle
         env:
           NODE_ENV: production
-          VITE_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID }}
         run: npm run build
 
       - name: Compile Electron main & preload
         env:
-          FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID }}
+          FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID || vars.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID }}
         run: npm run electron:compile
+
+      - name: Verify Desktop OAuth config in build-env.json
+        shell: bash
+        run: |
+          node -e "const env = require('./dist-electron/build-env.json'); console.log('Desktop OAuth Client ID embedded:', Boolean(env.googleDesktopClientId)); if (!env.googleDesktopClientId) { console.log('::warning::FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID secret/variable is not set; desktop Google Sign-In will be disabled in this build.'); }"
 
       - name: Package production desktop installers
         env:
@@ -169,6 +173,39 @@ jobs:
             echo "name=v${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Generate release manifest
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const version = (pkg.version || "1.0.0").trim();
+            const tag = process.env.RELEASE_TAG || `v${version}`;
+            const commitSha = (process.env.GITHUB_SHA || "").slice(0, 7);
+            const runNumber = String(process.env.GITHUB_RUN_NUMBER || "").trim();
+            const publishedAtMs = Date.now();
+            const publishedAt = new Date(publishedAtMs).toISOString();
+            const buildSuffix = [runNumber ? `r${runNumber}` : "", commitSha || String(publishedAtMs)].filter(Boolean).join(".");
+            let commits = "";
+            try {
+              commits = execSync("git log -n 8 --pretty=format:\"- %s\"", { encoding: "utf8" }).trim();
+            } catch {}
+            const manifest = {
+              version,
+              tag,
+              buildId: `${version}+${buildSuffix}`,
+              commitSha,
+              runNumber,
+              publishedAt,
+              publishedAtMs,
+              releaseNotes: commits,
+            };
+            fs.writeFileSync("dist-release/release-manifest.json", JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          '
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.name }}
+
       - name: Publish live GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -184,4 +221,5 @@ jobs:
             dist-release/*.deb
             dist-release/*.yml
             dist-release/*.blockmap
+            dist-release/release-manifest.json
             dist-release/SHA256SUMS.txt

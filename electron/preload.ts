@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('fikralabDesktop', {
   printPage: () => ipcRenderer.invoke('fikralab:print-page'),
   openExternal: (url: string) => ipcRenderer.invoke('fikralab:open-external', url),
   signInWithGoogle: () => ipcRenderer.invoke('fikralab:google-sign-in'),
+  cancelGoogleSignIn: () => ipcRenderer.invoke('fikralab:google-sign-in-cancel'),
   getOfflineSession: () => ipcRenderer.invoke('fikralab:offline-get-session'),
   setOfflineSession: (session: unknown | null) =>
     ipcRenderer.invoke('fikralab:offline-set-session', session),
@@ -19,8 +20,10 @@ contextBridge.exposeInMainWorld('fikralabDesktop', {
     ipcRenderer.invoke('fikralab:offline-delete-vault', uid),
   windowMinimize: () => ipcRenderer.invoke('fikralab:window-minimize'),
   windowToggleMaximize: () => ipcRenderer.invoke('fikralab:window-toggle-maximize'),
+  windowToggleFullscreen: () => ipcRenderer.invoke('fikralab:window-toggle-fullscreen'),
   windowClose: () => ipcRenderer.invoke('fikralab:window-close'),
   windowIsMaximized: () => ipcRenderer.invoke('fikralab:window-is-maximized'),
+  windowIsFullscreen: () => ipcRenderer.invoke('fikralab:window-is-fullscreen'),
   onWindowMaximizedChange: (listener: (maximized: boolean) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, maximized: boolean) => {
       listener(Boolean(maximized));
@@ -28,6 +31,15 @@ contextBridge.exposeInMainWorld('fikralabDesktop', {
     ipcRenderer.on('fikralab:window-maximized-changed', handler);
     return () => {
       ipcRenderer.removeListener('fikralab:window-maximized-changed', handler);
+    };
+  },
+  onWindowFullscreenChange: (listener: (fullscreen: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fullscreen: boolean) => {
+      listener(Boolean(fullscreen));
+    };
+    ipcRenderer.on('fikralab:window-fullscreen-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('fikralab:window-fullscreen-changed', handler);
     };
   },
   fetchPublicHtml: (url: string) =>
@@ -41,7 +53,7 @@ contextBridge.exposeInMainWorld('fikralabDesktop', {
   mediaSaveExtensionFolder: (files: Array<{ name: string; base64: string }>) =>
     ipcRenderer.invoke('fikralab:media-save-extension-folder', files),
   updaterGetState: () => ipcRenderer.invoke('fikralab:updater-get-state'),
-  updaterCheckNow: () => ipcRenderer.invoke('fikralab:updater-check-now'),
+  updaterCheckNow: (silent?: boolean) => ipcRenderer.invoke('fikralab:updater-check-now', silent),
   updaterDownloadNow: () => ipcRenderer.invoke('fikralab:updater-download-now'),
   updaterInstallAndRestart: () => ipcRenderer.invoke('fikralab:updater-install-restart'),
   updaterSetAutoDownload: (enabled: boolean) =>

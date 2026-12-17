@@ -17,6 +17,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { useWindowTitlebarActive } from '../components/WindowTitlebar';
 import { useTheme } from '../core/theme';
 import type { LanguageCode, MaintenanceConfig, UserProfile } from '../core/types';
 import { useI18n } from '../i18n';
@@ -78,6 +79,7 @@ export function MaintenanceScreen({
 }: MaintenanceScreenProps) {
   const { t, language, setLanguage } = useI18n();
   const { theme, toggleTheme } = useTheme();
+  const titlebarActive = useWindowTitlebarActive();
   const [checking, setChecking] = useState(false);
   const [checkedFeedback, setCheckedFeedback] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -188,14 +190,16 @@ export function MaintenanceScreen({
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-            className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          {!titlebarActive && (
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
+              className="min-h-[36px] min-w-[36px] p-2 rounded-xl border border-slate-200/90 dark:border-slate-700/85 bg-slate-50/90 dark:bg-slate-900/90 hover:border-amber-400 text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          )}
         </div>
       </header>
 

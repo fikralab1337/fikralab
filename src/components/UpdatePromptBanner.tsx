@@ -4,9 +4,11 @@ import { ArrowDownToLine, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
   applyAppUpdate,
   downloadAppUpdate,
+  openWhatsNewGuide,
   useAppUpdater,
 } from '../core/appUpdater';
 import { isElectronRuntime } from '../core/platform';
+import { getReleaseNoteSummaryLine } from '../core/whatsNew';
 import { useI18n } from '../i18n';
 
 export function UpdatePromptBanner() {
@@ -15,7 +17,7 @@ export function UpdatePromptBanner() {
   const isElectron = isElectronRuntime();
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
-  const activeKey = `${updater.status}:${updater.latestVersion || ''}`;
+  const activeKey = `${updater.status}:${updater.latestVersion || ''}:${updater.latestBuildId || ''}`;
   const isVisibleStatus =
     updater.status === 'ready' ||
     updater.status === 'available' ||
@@ -33,6 +35,9 @@ export function UpdatePromptBanner() {
   const versionTag = updater.latestVersion ? `v${updater.latestVersion}` : '';
   const isDownloading = updater.status === 'downloading';
   const isReady = updater.status === 'ready';
+  const isInstallerPackage =
+    isElectron && !updater.supportsNativeAutoUpdate && updater.supportsInAppUpdate;
+  const noteSnippet = getReleaseNoteSummaryLine(updater.releaseNotes);
 
   const title = isReady
     ? t.updates.bannerReadyTitle
@@ -41,10 +46,14 @@ export function UpdatePromptBanner() {
       : t.updates.bannerAvailableTitle;
 
   const description = isReady
-    ? isElectron
-      ? t.updates.bannerReadyDesktopDesc
-      : t.updates.bannerReadyWebDesc
-    : t.updates.bannerAvailableDesc;
+    ? isInstallerPackage
+      ? t.updates.statusReadyInstallerDesc
+      : isElectron
+        ? t.updates.bannerReadyDesktopDesc
+        : t.updates.bannerReadyWebDesc
+    : updater.isSameVersionUpdate
+      ? t.updates.newBuildAvailable
+      : t.updates.bannerAvailableDesc;
 
   const handlePrimaryAction = () => {
     if (isReady) {
@@ -85,7 +94,7 @@ export function UpdatePromptBanner() {
               </div>
 
               <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <h4 className="text-xs sm:text-sm font-bold text-slate-950 dark:text-white truncate">
                     {title}
                   </h4>
@@ -94,10 +103,20 @@ export function UpdatePromptBanner() {
                       {versionTag}
                     </span>
                   )}
+                  {updater.isSameVersionUpdate && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                      {t.updates.sameVersionBadge}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   {description}
                 </p>
+                {noteSnippet && !isDownloading && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate pt-0.5">
+                    • {noteSnippet}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -128,7 +147,16 @@ export function UpdatePromptBanner() {
           )}
 
           {!isDownloading && (
-            <div className="flex items-center justify-end gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => openWhatsNewGuide()}
+                className="me-auto inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1.5 rounded-xl text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.updates.whatsNewBtn}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setDismissedKey(activeKey)}
@@ -149,9 +177,11 @@ export function UpdatePromptBanner() {
                 )}
                 <span>
                   {isReady
-                    ? isElectron
-                      ? t.updates.restartInstallBtn
-                      : t.updates.reloadNowBtn
+                    ? isInstallerPackage
+                      ? t.updates.installInstallerBtn
+                      : isElectron
+                        ? t.updates.restartInstallBtn
+                        : t.updates.reloadNowBtn
                     : t.updates.downloadNowBtn}
                 </span>
               </button>

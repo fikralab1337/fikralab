@@ -31,6 +31,8 @@ export const fr: TranslationDictionary = {
     minimize: 'Réduire',
     maximize: 'Agrandir',
     restore: 'Restaurer',
+    fullscreen: 'Plein écran',
+    exitFullscreen: 'Quitter le plein écran',
     close: 'Fermer',
   },
   nav: {
@@ -69,6 +71,15 @@ export const fr: TranslationDictionary = {
     popupBlockedHint: 'La fenêtre de connexion a été bloquée ou fermée. Autorisez les fenêtres contextuelles et réessayez.',
     unauthorizedDomainHint: 'Ce domaine n’est pas autorisé dans Firebase Authentication. Ajoutez-le aux domaines autorisés.',
     desktopOauthUnconfiguredHint: 'La connexion Google sur bureau utilise le navigateur système avec un ID client OAuth Desktop Google Cloud (FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID), non configuré pour le moment.',
+    desktopOauthInvalidConfigHint: 'La configuration OAuth de bureau est invalide. Vérifiez que FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID est un ID client OAuth « Application de bureau » Google Cloud valide (*.apps.googleusercontent.com).',
+    desktopOauthCanceledHint: 'La connexion Google a été annulée avant la fin. Cliquez sur Continuer avec Google pour réessayer.',
+    desktopOauthTimeoutHint: 'Le délai d’attente de la connexion Google dans votre navigateur a expiré. Veuillez réessayer.',
+    desktopOauthInProgressHint: 'Une session de connexion Google est déjà ouverte dans votre navigateur. Terminez-la ou annulez-la d’abord.',
+    desktopOauthBlockedHint: 'Google a bloqué cette demande en raison des restrictions de l’écran de consentement OAuth ou de l’organisation.',
+    desktopOauthFailedHint: 'Impossible de finaliser la connexion Google sur bureau. Vérifiez votre connexion et réessayez.',
+    desktopGoogleCredentialInvalidHint: 'La connexion Google a réussi dans votre navigateur, mais Firebase Authentication a refusé le jeton. Vérifiez que l’ID client OAuth appartient à ce projet Firebase.',
+    desktopWaitingBrowserHint: 'Finalisez la connexion dans votre navigateur…',
+    cancelGoogleSignIn: 'Annuler',
     genericSignInError: 'Impossible de finaliser la connexion. Vérifiez votre connexion et la configuration Firebase.',
     emailVerificationRequired: 'Une adresse e-mail vérifiée est requise pour enregistrer des données.',
     offlineFirstLoginTitle: 'Connexion requise pour le premier accès',
@@ -82,7 +93,7 @@ export const fr: TranslationDictionary = {
     fullNameLabel: 'Nom complet',
     fullNamePlaceholder: 'Amine Benali',
     emailLabel: 'Adresse e-mail',
-    emailPlaceholder: 'vous@entreprise.com',
+    emailPlaceholder: 'you@gmail.com',
     passwordLabel: 'Mot de passe',
     passwordPlaceholder: 'Entrez votre mot de passe',
     confirmPasswordLabel: 'Confirmer le mot de passe',
@@ -110,6 +121,11 @@ export const fr: TranslationDictionary = {
     passwordsMismatch: 'Les mots de passe ne correspondent pas',
     validationNameRequired: 'Veuillez saisir votre nom complet.',
     validationEmailInvalid: 'Veuillez saisir une adresse e-mail valide.',
+    validationGmailOnly: 'Seules les adresses officielles @gmail.com sont autorisées.',
+    gmailOnlyHint: 'Adresse officielle @gmail.com requise',
+    emailNotVerifiedHint: 'Veuillez d’abord vérifier votre adresse Gmail. Nous avons envoyé un lien de confirmation dans votre boîte de réception.',
+    verificationSentTitle: 'Lien de vérification envoyé',
+    verificationSentBody: 'Ouvrez votre boîte Gmail et cliquez sur le lien de confirmation envoyé à',
     validationPasswordMin: 'Le mot de passe doit contenir au moins 6 caractères.',
     validationPasswordMismatch: 'Les mots de passe ne correspondent pas.',
     invalidCredentialsHint: 'E-mail ou mot de passe incorrect. Vérifiez vos identifiants et réessayez.',
@@ -2689,18 +2705,36 @@ export const fr: TranslationDictionary = {
       win4Title: 'Terminez l’installation et connectez-vous une fois',
       win4Body:
         'Suivez l’assistant (ou lancez directement en Portable), puis connectez-vous une fois en ligne pour activer le mode hors ligne sur cet ordinateur.',
-      linux1Title: 'Choisissez AppImage ou .deb selon votre distribution',
+      linux1Title: 'Préparez votre distribution Linux (bibliothèques requises)',
       linux1Body:
-        'Téléchargez FikraLab-Linux-x64.AppImage pour toute distribution (Fedora, Arch, Manjaro, Ubuntu) ou FikraLab-Linux-x64.deb pour Debian / Ubuntu.',
-      linux2Title: 'Exécutez le fichier AppImage (Universel)',
+        'Ouvrez le Terminal (Ctrl + Alt + T), sélectionnez votre distribution ci-dessous et exécutez cette commande pour mettre à jour les paquets et installer FUSE requis pour l’AppImage :',
+      linuxPrepSudoHint:
+        'Astuce : lorsque le terminal demande votre mot de passe sudo, aucun caractère ne s’affiche pendant la saisie — tapez-le et appuyez sur Entrée.',
+      linux2Title: 'Installez le paquet .deb (Ubuntu / Debian / Mint / Pop!_OS)',
       linux2Body:
-        'Clic droit -> Propriétés -> Permissions -> « Autoriser l’exécution du fichier comme programme », ou exécutez dans Téléchargements :',
-      linux3Title: 'Ou installez le paquet .deb (Ubuntu / Debian)',
+        'Recommandé sur les systèmes Debian/Ubuntu : installe FikraLab et son icône directement dans votre menu d’applications. Exécutez dans Téléchargements (utilisez la 2ᵉ commande uniquement si une dépendance manque) :',
+      linux3Title: 'Ou exécutez l’AppImage universelle (Fedora / Arch / Tout Linux)',
       linux3Body:
-        'Double-cliquez sur le fichier .deb pour l’ouvrir avec le Centre de logiciels, ou installez via le terminal :',
-      linux4Title: 'Lancez FikraLab Bureau',
+        'Pour les autres distributions ou un usage portable, rendez le fichier exécutable et lancez-le. Sur Ubuntu 24.04+, si AppArmor bloque le sandbox, utilisez la commande de secours ou préférez le paquet .deb :',
+      linux4Title: 'Vérifiez l’empreinte SHA-256 et actualisez les icônes (optionnel)',
       linux4Body:
-        'Ouvrez FikraLab depuis le menu d’applications (ou ./FikraLab-Linux-x64.AppImage). Connectez-vous une fois en ligne pour travailler ensuite hors ligne.',
+        'Vérifiez le fichier avec SHA256SUMS.txt avant de lancer, ou actualisez le cache d’icônes si l’icône n’apparaît pas tout de suite après installation du .deb :',
+      linux5Title: 'Lancez FikraLab Bureau et connectez-vous une fois',
+      linux5Body:
+        'Ouvrez FikraLab depuis votre menu d’applications ou directement depuis le Terminal. Connectez-vous une fois en ligne pour garder vos outils prêts hors ligne.',
+      distroUbuntu24: 'Ubuntu 24.04+ / Debian / Mint 22',
+      distroUbuntu22: 'Ubuntu 20.04–22.04 / Pop!_OS',
+      distroFedora: 'Fedora / Nobara / RHEL',
+      distroArch: 'Arch / Manjaro / Endeavour',
+      distroOpenSuse: 'openSUSE Leap / Tumbleweed',
+      cmdPrepLabel: 'Préparer la distribution et installer FUSE',
+      cmdInstallDebLabel: 'Installer le paquet .deb depuis Téléchargements',
+      cmdFixDepsLabel: 'Réparer les dépendances manquantes (si besoin)',
+      cmdRunAppImageLabel: 'Rendre exécutable et lancer AppImage',
+      cmdSandboxAppImageLabel: 'Option AppArmor sur Ubuntu 24.04+',
+      cmdVerifyShaLabel: 'Vérifier l’empreinte SHA-256',
+      cmdRefreshIconsLabel: 'Actualiser le cache des icônes du menu',
+      cmdLaunchTerminalLabel: 'Lancer l’application depuis le Terminal',
       mac1Title: 'La version macOS est actuellement en veille',
       mac1Body:
         'Nous priorisons d’abord la stabilité des versions Windows et Linux. Une version macOS (.dmg) arrivera prochainement.',
@@ -2758,8 +2792,52 @@ export const fr: TranslationDictionary = {
     titlebarReadyBadge: 'MàJ prête',
     titlebarDownloadBadge: 'MàJ',
     portableDebHint:
-      'Les éditions Portable et .deb vous avertissent automatiquement et ouvrent le téléchargement direct.',
+      'Les éditions Portable et .deb vérifient les sommes SHA-256, téléchargent la mise à jour dans l’application et lancent l’installateur.',
     pwaAutoHint:
       'Les versions Web et PWA téléchargent automatiquement les mises à jour en arrière-plan.',
+    sameVersionBadge: 'Nouveau build',
+    newBuildAvailable: 'Un build plus récent de cette version est disponible',
+    whatsNewBtn: 'Nouveautés',
+    installInstallerBtn: 'Lancer l’installateur',
+    statusReadyInstallerDesc:
+      'Paquet vérifié téléchargé dans FikraLab. Cliquez ci-dessous pour lancer l’installation.',
+  },
+  whatsNew: {
+    title: 'Nouveautés de FikraLab',
+    subtitle: 'Points forts de la version, notes du prochain build et suivi des mises à jour.',
+    incomingHeading: 'Détails de la mise à jour disponible',
+    installedHeading: 'Nouveautés de cette version',
+    buildLabel: 'Build',
+    publishedLabel: 'Publié le',
+    noRemoteNotes: 'Aucune note de version supplémentaire n’est jointe à ce build.',
+    viewOnGithub: 'Voir sur GitHub Releases',
+    gotItBtn: 'Compris',
+    justUpdatedBadge: 'Mis à jour',
+    highlights: [
+      {
+        title: 'Mises à jour automatiques (nouvelle version et même version)',
+        description:
+          'Détecte les nouvelles versions et les reconstructions sur la même version, vérifie les empreintes SHA-256 et met à jour Windows NSIS, Portable, Linux AppImage et .deb dans l’application.',
+        badge: 'MàJ',
+      },
+      {
+        title: 'Connexion Google native sur Bureau',
+        description:
+          'Connexion via votre navigateur système avec OAuth 2.0 + PKCE et redirection locale sécurisée sans secret intégré.',
+        badge: 'Auth',
+      },
+      {
+        title: 'Vérification officielle @gmail.com',
+        description:
+          'L’inscription et la connexion par e-mail exigent une adresse @gmail.com vérifiée pour bloquer les faux comptes.',
+        badge: 'Sécurité',
+      },
+      {
+        title: 'Barre supérieure unifiée et mode Plein écran',
+        description:
+          'Bouton thème unique, bascule plein écran dédiée dans la barre de fenêtre et contrôles natifs épurés.',
+        badge: 'Bureau',
+      },
+    ],
   },
 };

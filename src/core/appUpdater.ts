@@ -27,13 +27,18 @@ export type UnifiedUpdateStatus =
 export interface AppUpdateSnapshot {
   channel: AppRuntimeChannel;
   currentVersion: string;
+  currentBuildId?: string;
   latestVersion?: string;
+  latestBuildId?: string;
+  isSameVersionUpdate?: boolean;
+  publishedAt?: string;
   releaseNotes?: string;
   releaseUrl: string;
   downloadUrl?: string;
   downloadProgress?: number;
   status: UnifiedUpdateStatus;
   supportsNativeAutoUpdate: boolean;
+  supportsInAppUpdate: boolean;
   autoDownload: boolean;
   offlineReady: boolean;
   checkedAt?: number;
@@ -42,7 +47,43 @@ export interface AppUpdateSnapshot {
 
 const RELEASES_LATEST_PAGE = 'https://github.com/fikralab1337/fikralab/releases/latest';
 const AUTO_DOWNLOAD_STORAGE_KEY = 'fikralab.autoUpdate.autoDownload';
+const WHATS_NEW_SEEN_KEY = 'fikralab.whatsNew.lastSeenBuildKey';
 const WEB_UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+export const OPEN_WHATS_NEW_EVENT = 'fikralab:open-whats-new';
+
+export function openWhatsNewGuide(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(OPEN_WHATS_NEW_EVENT));
+}
+
+export function buildVersionSeenKey(version: string, buildId?: string): string {
+  const v = (version || '1.0.0').trim();
+  const b = (buildId || '').trim();
+  return b && b !== v ? `${v}|${b}` : v;
+}
+
+/**
+ * Marks the current build key as seen and returns true only when upgrading
+ * from a previously stored different version or build fingerprint.
+ */
+export function checkAndMarkWhatsNewOnUpdate(version: string, buildId?: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const nextKey = buildVersionSeenKey(version, buildId);
+  try {
+    const prev = window.localStorage.getItem(WHATS_NEW_SEEN_KEY);
+    if (!prev) {
+      window.localStorage.setItem(WHATS_NEW_SEEN_KEY, nextKey);
+      return false;
+    }
+    if (prev !== nextKey) {
+      window.localStorage.setItem(WHATS_NEW_SEEN_KEY, nextKey);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 function readEmbeddedVersion(): string {
   if (typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim()) {
@@ -82,16 +123,27 @@ function saveAutoDownloadPref(enabled: boolean): void {
 function mapDesktopState(desktop: DesktopUpdaterState): AppUpdateSnapshot {
   const mappedStatus: UnifiedUpdateStatus =
     desktop.status === 'downloaded' ? 'ready' : desktop.status;
+  const inferredInApp =
+    desktop.supportsInAppUpdate ??
+    (desktop.supportsNativeAutoUpdate ||
+      desktop.distribution === 'win-portable' ||
+      desktop.distribution === 'linux-deb');
+
   return {
     channel: desktop.distribution,
     currentVersion: desktop.currentVersion || readEmbeddedVersion(),
+    currentBuildId: desktop.currentBuildId,
     latestVersion: desktop.latestVersion,
+    latestBuildId: desktop.latestBuildId,
+    isSameVersionUpdate: desktop.isSameVersionUpdate,
+    publishedAt: desktop.publishedAt,
     releaseNotes: desktop.releaseNotes,
     releaseUrl: desktop.releaseUrl || RELEASES_LATEST_PAGE,
     downloadUrl: desktop.downloadUrl,
     downloadProgress: desktop.downloadProgress,
     status: mappedStatus,
     supportsNativeAutoUpdate: desktop.supportsNativeAutoUpdate,
+    supportsInAppUpdate: Boolean(inferredInApp),
     autoDownload: desktop.autoDownload,
     offlineReady: true,
     checkedAt: desktop.checkedAt,
@@ -105,6 +157,7 @@ let snapshot: AppUpdateSnapshot = {
   releaseUrl: RELEASES_LATEST_PAGE,
   status: 'idle',
   supportsNativeAutoUpdate: isElectronRuntime(),
+  supportsInAppUpdate: isElectronRuntime(),
   autoDownload: loadAutoDownloadPref(),
   offlineReady: isElectronRuntime(),
 };
@@ -151,6 +204,17 @@ export function initAppUpdater(): void {
       snapshot = mapDesktopState(desktopState);
       listeners.forEach((l) => l(snapshot));
     });
+
+    window.addEventListener('online', () => {
+      if (snapshot.status === 'idle' || snapshot.status === 'error') {
+        void bridge.updaterCheckNow?.(true).then((desktopState) => {
+          if (desktopState) {
+            snapshot = mapDesktopState(desktopState);
+            listeners.forEach((l) => l(snapshot));
+          }
+        }).catch(() => undefined);
+      }
+    });
     return;
   }
 
@@ -158,6 +222,7 @@ export function initAppUpdater(): void {
   emit({
     channel: isStandalonePwa() ? 'pwa' : 'web',
     supportsNativeAutoUpdate: true,
+    supportsInAppUpdate: true,
   });
 
   if ('serviceWorker' in navigator) {
@@ -215,11 +280,13 @@ export function initAppUpdater(): void {
   });
 }
 
-export async function checkForAppUpdates(): Promise<AppUpdateSnapshot> {
+export async function checkForAppUpdates(silent = false): Promise<AppUpdateSnapshot> {
   const bridge = getDesktopBridge();
   if (bridge?.isElectron && bridge.updaterCheckNow) {
-    emit({ status: 'checking', error: undefined });
-    const desktopState = await bridge.updaterCheckNow();
+    if (!silent) {
+      emit({ status: 'checking', error: undefined });
+    }
+    const desktopState = await bridge.updaterCheckNow(silent);
     snapshot = mapDesktopState(desktopState);
     listeners.forEach((l) => l(snapshot));
     return snapshot;
@@ -285,8 +352,11 @@ export async function downloadAppUpdate(): Promise<void> {
 export async function applyAppUpdate(): Promise<void> {
   const bridge = getDesktopBridge();
   if (bridge?.isElectron) {
-    if (snapshot.supportsNativeAutoUpdate && snapshot.status === 'ready') {
-      await bridge.updaterInstallAndRestart?.();
+    if ((snapshot.supportsNativeAutoUpdate || snapshot.supportsInAppUpdate) && snapshot.status === 'ready') {
+      const res = await bridge.updaterInstallAndRestart?.();
+      if (res && !res.ok && res.error) {
+        emit({ status: 'error', error: res.error });
+      }
       return;
     }
     if (bridge.updaterDownloadNow) {

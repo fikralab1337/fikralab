@@ -3,6 +3,8 @@ import {
   ArrowDownToLine,
   Cloud,
   Copy,
+  Maximize2,
+  Minimize2,
   Minus,
   Moon,
   RefreshCw,
@@ -45,6 +47,28 @@ function getWco(): WindowControlsOverlayLike | null {
   return nav.windowControlsOverlay ?? null;
 }
 
+export function useWindowTitlebarActive(): boolean {
+  const isElectron = isElectronRuntime();
+  const [wcoVisible, setWcoVisible] = useState<boolean>(() => Boolean(getWco()?.visible));
+
+  useEffect(() => {
+    if (isElectron) return;
+    const wco = getWco();
+    if (!wco) return;
+
+    const sync = () => setWcoVisible(Boolean(wco.visible));
+    sync();
+    wco.addEventListener?.('geometrychange', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      wco.removeEventListener?.('geometrychange', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [isElectron]);
+
+  return isElectron || wcoVisible;
+}
+
 export function WindowTitlebar({
   contextLabel,
   isOnline = true,
@@ -67,6 +91,9 @@ export function WindowTitlebar({
   });
   const [wcoGeometry, setWcoGeometry] = useState<WcoGeometry | null>(null);
   const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
 
   const visible = isElectron || wcoVisible;
 
@@ -112,17 +139,34 @@ export function WindowTitlebar({
   }, [visible, isElectron]);
 
   useEffect(() => {
-    if (!isElectron || !bridge) return;
-    let mounted = true;
-    void bridge.windowIsMaximized?.().then((val) => {
-      if (mounted) setMaximized(Boolean(val));
-    });
-    const unsubscribe = bridge.onWindowMaximizedChange?.((next) => {
-      if (mounted) setMaximized(next);
-    });
+    if (isElectron && bridge) {
+      let mounted = true;
+      void bridge.windowIsMaximized?.().then((val) => {
+        if (mounted) setMaximized(Boolean(val));
+      });
+      void bridge.windowIsFullscreen?.().then((val) => {
+        if (mounted) setFullscreen(Boolean(val));
+      });
+      const unsubscribeMax = bridge.onWindowMaximizedChange?.((next) => {
+        if (mounted) setMaximized(next);
+      });
+      const unsubscribeFull = bridge.onWindowFullscreenChange?.((next) => {
+        if (mounted) setFullscreen(next);
+      });
+      return () => {
+        mounted = false;
+        unsubscribeMax?.();
+        unsubscribeFull?.();
+      };
+    }
+
+    const syncWebFullscreen = () => {
+      setFullscreen(Boolean(document.fullscreenElement));
+    };
+    syncWebFullscreen();
+    document.addEventListener('fullscreenchange', syncWebFullscreen);
     return () => {
-      mounted = false;
-      unsubscribe?.();
+      document.removeEventListener('fullscreenchange', syncWebFullscreen);
     };
   }, [isElectron, bridge]);
 
@@ -136,6 +180,22 @@ export function WindowTitlebar({
     void bridge?.windowToggleMaximize?.().then((next) => {
       if (typeof next === 'boolean') setMaximized(next);
     });
+  };
+
+  const handleToggleFullscreen = () => {
+    if (isElectron && bridge?.windowToggleFullscreen) {
+      void bridge.windowToggleFullscreen().then((next) => {
+        if (typeof next === 'boolean') setFullscreen(next);
+      });
+      return;
+    }
+
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   };
 
   const handleClose = () => {
@@ -172,7 +232,7 @@ export function WindowTitlebar({
     >
       {/* Start Zone: Modern Brand Identity + Active Workspace Pill */}
       <div
-        className={`flex items-center gap-2 min-w-0 h-full shrink-0 ${
+        className={`flex items-center gap-2 min-w-0 h-full ${
           isElectron && isMac ? 'ps-[78px] pe-2' : 'ps-3 pe-2'
         }`}
       >
@@ -291,6 +351,20 @@ export function WindowTitlebar({
           className="h-full px-2.5 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-950 dark:hover:text-amber-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/75 transition-colors"
         >
           {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleFullscreen}
+          title={fullscreen ? t.windowControls.exitFullscreen : t.windowControls.fullscreen}
+          aria-label={fullscreen ? t.windowControls.exitFullscreen : t.windowControls.fullscreen}
+          className="h-full px-2.5 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-950 dark:hover:text-amber-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/75 transition-colors"
+        >
+          {fullscreen ? (
+            <Minimize2 className="w-3.5 h-3.5" />
+          ) : (
+            <Maximize2 className="w-3.5 h-3.5" />
+          )}
         </button>
 
         {isElectron && !isMac && (
