@@ -218,64 +218,26 @@ export function initAppUpdater(): void {
     return;
   }
 
-  // Web & Installed PWA runtime (Service Worker auto-updates)
+  // Web & Installed PWA runtime: register Service Worker quietly without triggering automatic update notifications
   emit({
     channel: isStandalonePwa() ? 'pwa' : 'web',
-    supportsNativeAutoUpdate: true,
-    supportsInAppUpdate: true,
+    supportsNativeAutoUpdate: false,
+    supportsInAppUpdate: false,
   });
 
   if ('serviceWorker' in navigator) {
     hadInitialController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadInitialController) {
-        emit({ status: 'ready', checkedAt: Date.now(), error: undefined });
-      }
-      hadInitialController = true;
-    });
   }
 
   swUpdateRunner = registerSW({
     immediate: true,
-    onNeedRefresh() {
-      emit({ status: 'ready', checkedAt: Date.now(), error: undefined });
-    },
     onOfflineReady() {
       emit({ offlineReady: true });
     },
     onRegisteredSW(_swUrl, registration) {
-      if (!registration) return;
-      swRegistration = registration;
-
-      registration.addEventListener('updatefound', () => {
-        const installing = registration.installing;
-        if (!installing) return;
-        if (hadInitialController) {
-          emit({ status: 'downloading', downloadProgress: undefined });
-        }
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            emit({ status: 'ready', downloadProgress: 100, checkedAt: Date.now() });
-          }
-        });
-      });
-
-      window.setInterval(() => {
-        if (navigator.onLine) {
-          void registration.update().catch(() => undefined);
-        }
-      }, WEB_UPDATE_CHECK_INTERVAL_MS);
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && navigator.onLine) {
-          void registration.update().catch(() => undefined);
-        }
-      });
-    },
-    onRegisterError(err) {
-      emit({
-        error: err instanceof Error ? err.message : undefined,
-      });
+      if (registration) {
+        swRegistration = registration;
+      }
     },
   });
 }

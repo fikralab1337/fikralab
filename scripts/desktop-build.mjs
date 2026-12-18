@@ -43,6 +43,10 @@ const steps = [
       ...extraArgs,
     ],
   },
+  {
+    label: 'Verify packaged Desktop OAuth config',
+    args: [path.resolve(process.cwd(), 'scripts/verify-desktop-oauth.mjs'), '--require-packaged'],
+  },
 ];
 
 for (const step of steps) {

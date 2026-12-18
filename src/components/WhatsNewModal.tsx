@@ -52,10 +52,10 @@ export function WhatsNewModal() {
     };
   }, []);
 
-  // Open automatically once after the app upgrades to a newer version or build
+  // Open automatically once after the desktop app upgrades to a newer version or build
   useEffect(() => {
-    if (upgradeCheckedRef.current) return;
-    if (isElectron && !updater.currentBuildId) {
+    if (!isElectron || upgradeCheckedRef.current) return;
+    if (!updater.currentBuildId) {
       return;
     }
     upgradeCheckedRef.current = true;

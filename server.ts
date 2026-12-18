@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import desktopOAuthExchangeHandler from './api/oauth/google/desktop-exchange';
 import {
   fetchCachedThumbnail,
   formatContentDispositionAttachment,
@@ -11,11 +12,60 @@ import {
 import { processPdfAiTask, type PdfAiRequest } from './server/pdfAiService';
 import { fetchSafePublicHtml } from './server/publicHtmlFetcher';
 
+function parseCliServerArgs(argv: string[]): { port: number; host: string } {
+  let port = 3000;
+  let host = '0.0.0.0';
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--port' && argv[i + 1]) {
+      const parsed = Number.parseInt(argv[i + 1], 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+        port = parsed;
+      }
+      i++;
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number.parseInt(arg.slice('--port='.length), 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+        port = parsed;
+      }
+    } else if (arg === '--host' && argv[i + 1]) {
+      const candidate = argv[i + 1].trim();
+      if (candidate) host = candidate;
+      i++;
+    } else if (arg.startsWith('--host=')) {
+      const candidate = arg.slice('--host='.length).trim();
+      if (candidate) host = candidate;
+    }
+  }
+  return { port, host };
+}
+
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  const port = 3000;
+  const { port, host } = parseCliServerArgs(process.argv.slice(2));
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+  // Protect against premature client disconnects or malformed pre-warm requests crashing the server.
+  httpServer.on('connection', (socket) => {
+    socket.on('error', () => {
+      // ignore transient ECONNRESET / EPIPE client socket errors
+    });
+  });
+  httpServer.on('upgrade', (_req, socket) => {
+    socket.on('error', () => {
+      // ignore transient upgrade socket errors before/during ws handshake
+    });
+  });
+  httpServer.on('clientError', (err, socket) => {
+    if ((err as NodeJS.ErrnoException)?.code === 'ECONNRESET' || !socket.writable) {
+      return;
+    }
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+  });
+  httpServer.on('error', (err) => {
+    console.error('FikraLab HTTP server error:', err);
+  });
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
@@ -71,6 +121,10 @@ async function startServer() {
       return;
     }
     res.json(result);
+  });
+
+  app.all('/api/oauth/google/desktop-exchange', async (req, res) => {
+    await desktopOAuthExchangeHandler(req, res);
   });
 
   app.post('/api/media/inspect', async (req, res) => {
@@ -162,16 +216,21 @@ async function startServer() {
     prepared.stream.pipe(res);
   });
 
+  let viteServer: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
+    viteServer = await createViteServer({
       server: {
         middlewareMode: true,
         ws: { server: httpServer },
       },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    app.use(viteServer.middlewares);
+    await viteServer.environments?.client?.init?.().catch((err) => {
+      console.error('Vite client environment init error:', err);
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -180,9 +239,32 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`FikraLab server running on http://0.0.0.0:${port}`);
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void (async () => {
+      try {
+        await viteServer?.close();
+      } catch (err) {
+        console.error(`Error closing Vite during ${signal}:`, err);
+      }
+      httpServer.close(() => {
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 2000).unref();
+    })();
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
+  httpServer.listen(port, host, () => {
+    console.log(`FikraLab server running on http://${host}:${port}`);
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Failed to start FikraLab server:', err);
+  process.exit(1);
+});

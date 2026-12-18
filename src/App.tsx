@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -76,6 +76,7 @@ import {
   signUpWithEmail,
   subscribeCurrentUserProfile,
   updateUserOnlinePresence,
+  waitForVerificationHandshake,
 } from './services/firebase/authService';
 import {
   deleteClientRecord,
@@ -226,8 +227,26 @@ function WorkspaceApp() {
   );
   const [dataLoading, setDataLoading] = useState(false);
   const startupAppliedForUidRef = useRef<string | null>(null);
+  const authSeqRef = useRef(0);
+  const syncTokenSeqRef = useRef(0);
+  const userProfileRef = useRef<UserProfile | null>(null);
+  const inFlightSyncRef = useRef<{
+    uid: string;
+    token: number;
+    promise: Promise<UserProfile | null>;
+  } | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const setLanguageRef = useRef(setLanguage);
+  setLanguageRef.current = setLanguage;
+  const setThemeRef = useRef(setTheme);
+  setThemeRef.current = setTheme;
+  const initialMediaLaunchRef = useRef(initialMediaLaunch);
+  initialMediaLaunchRef.current = initialMediaLaunch;
 
   useEffect(() => {
     const syncQrParam = () => setPublicQrId(readPublicQrParam());
@@ -384,11 +403,161 @@ function WorkspaceApp() {
     }
   }, []);
 
+  const clearSignedOutState = useCallback(() => {
+    inFlightSyncRef.current = null;
+    userProfileRef.current = null;
+    startupAppliedForUidRef.current = null;
+    setUserProfile(null);
+    setQuotes([]);
+    setInvoices([]);
+    setPayments([]);
+    setClients([]);
+    setLibraryItems([]);
+  }, []);
+
+  const syncSignedInUser = useCallback(
+    async (
+      targetUser: User,
+      options?: { skipVerificationReload?: boolean }
+    ): Promise<UserProfile | null> => {
+      if (userProfileRef.current && userProfileRef.current.uid === targetUser.uid) {
+        return userProfileRef.current;
+      }
+
+      if (inFlightSyncRef.current && inFlightSyncRef.current.uid === targetUser.uid) {
+        return inFlightSyncRef.current.promise;
+      }
+
+      const syncToken = ++syncTokenSeqRef.current;
+
+      const run = async (): Promise<UserProfile | null> => {
+        const isStillActive = () =>
+          inFlightSyncRef.current?.token === syncToken &&
+          auth.currentUser?.uid === targetUser.uid;
+
+        try {
+          if (!options?.skipVerificationReload && !targetUser.emailVerified && isBrowserOnline()) {
+            await targetUser.reload().catch(() => undefined);
+            if (!isStillActive()) return null;
+          }
+
+          const activeUser =
+            auth.currentUser?.uid === targetUser.uid ? auth.currentUser : targetUser;
+          const eligibility = validateAuthenticatedAccountEligibility(activeUser);
+          if (!eligibility.ok) {
+            userProfileRef.current = null;
+            setUserProfile(null);
+            setQuotes([]);
+            setInvoices([]);
+            setPayments([]);
+            setClients([]);
+            setLibraryItems([]);
+            await signOutUnverifiedUser();
+            setAuthError(
+              eligibility.reason === 'gmail-only'
+                ? tRef.current.auth.validationGmailOnly
+                : tRef.current.auth.emailNotVerifiedHint
+            );
+            return null;
+          }
+
+          if (!options?.skipVerificationReload && isBrowserOnline()) {
+            await activeUser.getIdToken(true).catch(() => undefined);
+            if (!isStillActive()) return null;
+          }
+
+          const profile = await ensureUserProfile(activeUser, {
+            language: languageRef.current,
+            theme: themeRef.current,
+            currency: 'MAD',
+          });
+
+          if (!isStillActive()) return null;
+
+          if (profile.disabled) {
+            setDisabledAccount(true);
+            userProfileRef.current = null;
+            setUserProfile(null);
+            await signOutUser();
+            return null;
+          }
+
+          setDisabledAccount(false);
+          setAuthError(null);
+          userProfileRef.current = profile;
+          setUserProfile(profile);
+
+          if (startupAppliedForUidRef.current !== profile.uid) {
+            startupAppliedForUidRef.current = profile.uid;
+            if (!initialMediaLaunchRef.current.initialStudioRoute) {
+              const userAppPrefs = loadWorkspaceAppSettings(profile.uid);
+              setRoute(userAppPrefs.defaultStartRoute);
+              setDevisSection(userAppPrefs.defaultDevisSection);
+            }
+          }
+
+          if (profile.preferences.language) {
+            setLanguageRef.current(profile.preferences.language);
+          }
+          if (profile.preferences.theme) {
+            setThemeRef.current(profile.preferences.theme);
+          }
+
+          await loadWorkspaceData(profile.uid);
+          return profile;
+        } catch (err) {
+          if (!isStillActive()) return null;
+          const code = getFirebaseAuthErrorCode(err);
+          if (code === 'auth/email-not-verified' || code === 'auth/gmail-only-required') {
+            await signOutUnverifiedUser();
+            userProfileRef.current = null;
+            setUserProfile(null);
+            setAuthError(
+              code === 'auth/gmail-only-required'
+                ? tRef.current.auth.validationGmailOnly
+                : tRef.current.auth.emailNotVerifiedHint
+            );
+          } else {
+            userProfileRef.current = null;
+            setUserProfile(null);
+            setAuthError(parseUserFriendlyError(err));
+          }
+          return null;
+        } finally {
+          if (inFlightSyncRef.current?.token === syncToken) {
+            inFlightSyncRef.current = null;
+          }
+        }
+      };
+
+      const promise = run();
+      inFlightSyncRef.current = { uid: targetUser.uid, token: syncToken, promise };
+      return promise;
+    },
+    [loadWorkspaceData]
+  );
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser) {
+      const seq = ++authSeqRef.current;
+
+      let waitedForHandshake = false;
+      if (isVerificationHandshakeActive()) {
+        waitedForHandshake = true;
+        await waitForVerificationHandshake();
+        if (authSeqRef.current !== seq) {
+          return;
+        }
+      }
+
+      const currentUser = waitedForHandshake ? auth.currentUser : firebaseUser;
+
+      if (!currentUser) {
         if (!isBrowserOnline()) {
           const offlineSession = await getDesktopOfflineSession();
+          if (authSeqRef.current !== seq) {
+            return;
+          }
           if (
             offlineSession &&
             !offlineSession.disabled &&
@@ -398,124 +567,42 @@ function WorkspaceApp() {
               isOfficialGmailAddress(offlineSession.email))
           ) {
             await initOfflineVaultForUser(offlineSession.uid);
+            if (authSeqRef.current !== seq) {
+              return;
+            }
             setDisabledAccount(false);
             setAuthError(null);
+            userProfileRef.current = offlineSession;
             setUserProfile(offlineSession);
             if (offlineSession.preferences.language) {
-              setLanguage(offlineSession.preferences.language);
+              setLanguageRef.current(offlineSession.preferences.language);
             }
             if (offlineSession.preferences.theme) {
-              setTheme(offlineSession.preferences.theme);
+              setThemeRef.current(offlineSession.preferences.theme);
             }
             await loadWorkspaceData(offlineSession.uid);
-            setAuthReady(true);
+            if (authSeqRef.current === seq) {
+              setAuthReady(true);
+            }
             return;
           }
         }
-        setUserProfile(null);
-        setQuotes([]);
-        setInvoices([]);
-        setPayments([]);
-        setClients([]);
-        setLibraryItems([]);
+        clearSignedOutState();
         setAuthReady(true);
         return;
-      }
-
-      if (isVerificationHandshakeActive()) {
-        setUserProfile(null);
-        setQuotes([]);
-        setInvoices([]);
-        setPayments([]);
-        setClients([]);
-        setLibraryItems([]);
-        setAuthReady(true);
-        return;
-      }
-
-      if (!firebaseUser.emailVerified && isBrowserOnline()) {
-        await firebaseUser.reload().catch(() => undefined);
-      }
-
-      const activeUser = auth.currentUser ?? firebaseUser;
-      const eligibility = validateAuthenticatedAccountEligibility(activeUser);
-      if (!eligibility.ok) {
-        setUserProfile(null);
-        setQuotes([]);
-        setInvoices([]);
-        setPayments([]);
-        setClients([]);
-        setLibraryItems([]);
-        await signOutUnverifiedUser();
-        setAuthError(
-          eligibility.reason === 'gmail-only'
-            ? tRef.current.auth.validationGmailOnly
-            : tRef.current.auth.emailNotVerifiedHint
-        );
-        setAuthReady(true);
-        return;
-      }
-
-      if (isBrowserOnline()) {
-        await activeUser.getIdToken(true).catch(() => undefined);
       }
 
       try {
-        const profile = await ensureUserProfile(activeUser, {
-          language,
-          theme,
-          currency: 'MAD',
-        });
-
-        if (profile.disabled) {
-          setDisabledAccount(true);
-          setUserProfile(null);
-          await signOutUser();
-          setAuthReady(true);
-          return;
-        }
-
-        setDisabledAccount(false);
-        setAuthError(null);
-        setUserProfile(profile);
-
-        if (startupAppliedForUidRef.current !== profile.uid) {
-          startupAppliedForUidRef.current = profile.uid;
-          if (!initialMediaLaunch.initialStudioRoute) {
-            const userAppPrefs = loadWorkspaceAppSettings(profile.uid);
-            setRoute(userAppPrefs.defaultStartRoute);
-            setDevisSection(userAppPrefs.defaultDevisSection);
-          }
-        }
-
-        if (profile.preferences.language) {
-          setLanguage(profile.preferences.language);
-        }
-        if (profile.preferences.theme) {
-          setTheme(profile.preferences.theme);
-        }
-
-        await loadWorkspaceData(profile.uid);
-      } catch (err) {
-        const code = getFirebaseAuthErrorCode(err);
-        if (code === 'auth/email-not-verified' || code === 'auth/gmail-only-required') {
-          await signOutUnverifiedUser();
-          setUserProfile(null);
-          setAuthError(
-            code === 'auth/gmail-only-required'
-              ? tRef.current.auth.validationGmailOnly
-              : tRef.current.auth.emailNotVerifiedHint
-          );
-        } else {
-          setAuthError(parseUserFriendlyError(err));
-        }
+        await syncSignedInUser(currentUser);
       } finally {
-        setAuthReady(true);
+        if (authSeqRef.current === seq) {
+          setAuthReady(true);
+        }
       }
     });
 
     return unsubscribe;
-  }, [loadWorkspaceData]);
+  }, [clearSignedOutState, loadWorkspaceData, syncSignedInUser]);
 
   const handleSyncNow = useCallback(async () => {
     if (
@@ -560,8 +647,9 @@ function WorkspaceApp() {
     if (!auth.currentUser || auth.currentUser.uid !== userProfile.uid) return;
     return subscribeCurrentUserProfile(userProfile.uid, (patch) => {
       if (patch.disabled) {
+        authSeqRef.current += 1;
         setDisabledAccount(true);
-        setUserProfile(null);
+        clearSignedOutState();
         void signOutUser();
         return;
       }
@@ -663,10 +751,12 @@ function WorkspaceApp() {
         return t.auth.desktopOauthInProgressHint;
       }
       if (code === 'auth/desktop-oauth-blocked') {
-        return t.auth.desktopOauthBlockedHint;
+        const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+        return `${t.auth.desktopOauthBlockedHint}${detail}`;
       }
       if (code === 'auth/desktop-oauth-failed') {
-        return t.auth.desktopOauthFailedHint;
+        const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+        return `${t.auth.desktopOauthFailedHint}${detail}`;
       }
       if (code === 'auth/operation-not-allowed') {
         return mode === 'email' ? t.auth.emailPasswordDisabledHint : t.auth.providerDisabledHint;
@@ -718,7 +808,8 @@ function WorkspaceApp() {
     setAuthError(null);
     setDisabledAccount(false);
     try {
-      await signInWithGoogle();
+      const signedInUser = await signInWithGoogle();
+      await syncSignedInUser(signedInUser, { skipVerificationReload: true });
     } catch (err) {
       setAuthError(mapAuthErrorMessage(err, 'google'));
     } finally {
@@ -735,8 +826,9 @@ function WorkspaceApp() {
     setAuthError(null);
     setDisabledAccount(false);
     try {
-      await signInWithEmail(email, password);
-      return true;
+      const signedInUser = await signInWithEmail(email, password);
+      const profile = await syncSignedInUser(signedInUser, { skipVerificationReload: true });
+      return Boolean(profile);
     } catch (err) {
       setAuthError(mapAuthErrorMessage(err, 'email'));
       return false;
@@ -780,6 +872,8 @@ function WorkspaceApp() {
   };
 
   const handleSignOut = async () => {
+    authSeqRef.current += 1;
+    clearSignedOutState();
     await signOutUser();
     setMaintenancePreviewConfig(null);
     setRoute('dashboard');
@@ -792,6 +886,8 @@ function WorkspaceApp() {
 
   const handleDeleteAccount = async (password?: string) => {
     await deleteCurrentUserAccount({ password });
+    authSeqRef.current += 1;
+    clearSignedOutState();
     setMaintenancePreviewConfig(null);
     setRoute('dashboard');
     setDevisSection('quotes');
@@ -799,12 +895,6 @@ function WorkspaceApp() {
     setDraftOverride(null);
     setActiveInvoiceId(null);
     setInvoiceDraftOverride(null);
-    setUserProfile(null);
-    setQuotes([]);
-    setInvoices([]);
-    setPayments([]);
-    setClients([]);
-    setLibraryItems([]);
   };
 
   // ============================================================================
@@ -1239,7 +1329,7 @@ function WorkspaceApp() {
         showCommandBar={topViewKey === 'workspace'}
         onThemeToggle={handleTitlebarThemeToggle}
       />
-      <UpdatePromptBanner />
+      {isElectronRuntime() && <UpdatePromptBanner />}
       <WhatsNewModal />
       <AnimatePresence mode="wait">
       {topViewKey === 'loading' && (

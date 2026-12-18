@@ -131,6 +131,7 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
+      entries: ['index.html'],
       include: [
         'react',
         'react-dom',
@@ -139,6 +140,28 @@ export default defineConfig(() => {
         'react/jsx-dev-runtime',
         'motion/react',
         'lucide-react',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'bcryptjs',
+        'crypto-js',
+        'docx',
+        'fflate',
+        'js-yaml',
+        'jspdf',
+        'leaflet',
+        'marked',
+        'node-forge',
+        'openpgp',
+        'pdf-lib',
+        'pdfjs-dist',
+        'qrcode',
+        'smol-toml',
+        'sql-formatter',
+        '@scure/bip39',
+        '@scure/bip39/wordlists/english.js',
+        '@scure/bip39/wordlists/french.js',
+        '@scure/bip39/wordlists/spanish.js',
       ],
     },
     server: {
@@ -146,7 +169,12 @@ export default defineConfig(() => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : {
+              ignored: ['**/release/**', '**/dist/**', '**/dist-electron/**', '**/desktop-assets/**'],
+            },
     },
   };
 });

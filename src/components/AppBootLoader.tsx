@@ -22,7 +22,7 @@ interface AppleSignatureMarkProps {
   signatureText?: string;
 }
 
-export function AppleSignatureMark({ signatureText = 'FikraLab Studio' }: AppleSignatureMarkProps) {
+export function AppleSignatureMark({ signatureText = 'Internet For EveryOne' }: AppleSignatureMarkProps) {
   const shouldReduceMotion = Boolean(useReducedMotion());
   const uid = useId().replace(/:/g, '');
   const clipId = `sig-clip-${uid}`;
@@ -40,9 +40,9 @@ export function AppleSignatureMark({ signatureText = 'FikraLab Studio' }: AppleS
         <defs>
           <clipPath id={clipId}>
             <motion.rect
-              x="0"
+              x="-40"
               y="0"
-              width="760"
+              width="840"
               height="156"
               style={{ transformOrigin: '0px 78px' }}
               initial={{ scaleX: shouldReduceMotion ? 1 : 0 }}
@@ -77,7 +77,7 @@ export function AppleSignatureMark({ signatureText = 'FikraLab Studio' }: AppleS
             fill={`url(#${inkGradId})`}
             style={{
               fontFamily: "'Great Vibes', 'Brush Script MT', cursive",
-              fontSize: '76px',
+              fontSize: '68px',
               letterSpacing: '0.015em',
             }}
           >
@@ -94,7 +94,7 @@ export function AppleSignatureMark({ signatureText = 'FikraLab Studio' }: AppleS
             strokeWidth="1.5"
             style={{
               fontFamily: "'Great Vibes', 'Brush Script MT', cursive",
-              fontSize: '76px',
+              fontSize: '68px',
               letterSpacing: '0.015em',
             }}
             initial={{ opacity: shouldReduceMotion ? 0.2 : 0.8 }}
@@ -160,7 +160,7 @@ const ORBIT_BADGES = [
 export function AppBootLoader({
   open,
   onComplete,
-  signatureText = 'FikraLab Studio',
+  signatureText = 'Internet For EveryOne',
 }: AppBootLoaderProps) {
   const { t } = useI18n();
   const { theme } = useTheme();

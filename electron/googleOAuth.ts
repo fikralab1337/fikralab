@@ -1,4 +1,4 @@
-import { BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
@@ -12,7 +12,8 @@ export interface DesktopGoogleOAuthResult {
 }
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
-const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+const DEFAULT_DESKTOP_OAUTH_EXCHANGE_URL =
+  'https://fikralab.vercel.app/api/oauth/google/desktop-exchange';
 const OAUTH_TIMEOUT_MS = 3 * 60 * 1000;
 const TOKEN_REQUEST_TIMEOUT_MS = 15 * 1000;
 const GOOGLE_CLIENT_ID_REGEX = /^\d{6,}-[a-z0-9._-]+\.apps\.googleusercontent\.com$/i;
@@ -35,11 +36,61 @@ export function isValidGoogleDesktopClientId(clientId: string): boolean {
   return GOOGLE_CLIENT_ID_REGEX.test(clientId);
 }
 
-export function resolveDesktopGoogleClientId(bakedClientId: string):
-  | { ok: true; clientId: string }
+export function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function maskGoogleClientId(clientId: string): string {
+  const clean = normalizeGoogleDesktopClientId(clientId);
+  if (!clean) return '(not-set)';
+  const dashIdx = clean.indexOf('-');
+  const suffix = '.apps.googleusercontent.com';
+  if (dashIdx > 0 && clean.toLowerCase().endsWith(suffix)) {
+    const projectPrefix = clean.slice(0, dashIdx);
+    const body = clean.slice(dashIdx + 1, clean.length - suffix.length);
+    const tail = body.length > 4 ? body.slice(-4) : body;
+    return `${projectPrefix}-***${tail}${suffix}`;
+  }
+  return clean.length > 8 ? `***${clean.slice(-6)}` : '***';
+}
+
+export function sanitizeOAuthText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let text = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  text = text.replace(
+    /\b(code|code_verifier|access_token|id_token|refresh_token|client_secret)\s*[:=]\s*([^\s&"']+)/gi,
+    '$1=[REDACTED]'
+  );
+  text = text.replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)?\b/g, '[REDACTED_JWT]');
+  text = text.replace(/\b(?:ya29\.[A-Za-z0-9_-]{12,}|1\/\/[A-Za-z0-9_-]{12,}|GOCSPX-[A-Za-z0-9_-]{8,})\b/g, '[REDACTED_TOKEN]');
+
+  if (text.length > 260) {
+    text = `${text.slice(0, 257)}...`;
+  }
+  return text;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function resolveDesktopGoogleClientId(
+  bakedClientId: string,
+  webOAuthClientIdSha256 = ''
+):
+  | { ok: true; clientId: string; source: 'env' | 'baked'; maskedClientId: string; fingerprint: string }
   | { ok: false; code: 'desktop-oauth-unconfigured' | 'desktop-oauth-invalid-config'; error: string } {
   const envClientId = normalizeGoogleDesktopClientId(process.env.FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID);
-  const resolved = envClientId || normalizeGoogleDesktopClientId(bakedClientId);
+  const cleanBaked = normalizeGoogleDesktopClientId(bakedClientId);
+  const resolved = envClientId || cleanBaked;
+  const source: 'env' | 'baked' = envClientId ? 'env' : 'baked';
 
   if (!resolved) {
     return {
@@ -59,7 +110,23 @@ export function resolveDesktopGoogleClientId(bakedClientId: string):
     };
   }
 
-  return { ok: true, clientId: resolved };
+  const digest = sha256Hex(resolved);
+  if (webOAuthClientIdSha256 && digest === webOAuthClientIdSha256) {
+    return {
+      ok: false,
+      code: 'desktop-oauth-invalid-config',
+      error:
+        'FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID matches the Firebase Web OAuth Client ID instead of the separate Google Cloud Desktop OAuth Client ID.',
+    };
+  }
+
+  return {
+    ok: true,
+    clientId: resolved,
+    source,
+    maskedClientId: maskGoogleClientId(resolved),
+    fingerprint: digest.slice(0, 8),
+  };
 }
 
 function decodeJwtPayload(idToken: string): Record<string, unknown> | null {
@@ -80,35 +147,66 @@ function timingSafeEqualUtf8(expected: string, actual: string): boolean {
   return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-interface GoogleTokenResponse {
-  id_token?: string;
-  access_token?: string;
+interface DesktopExchangeApiResponse {
+  ok?: boolean;
+  idToken?: string;
+  accessToken?: string;
+  code?: string;
   error?: string;
-  error_description?: string;
 }
 
-function exchangeGoogleOAuthCode(params: {
+function resolveDesktopOAuthExchangeUrl(): URL {
+  const fallback = new URL(DEFAULT_DESKTOP_OAUTH_EXCHANGE_URL);
+  const rawOverride = normalizeGoogleDesktopClientId(process.env.FIKRALAB_DESKTOP_OAUTH_EXCHANGE_URL);
+  if (!rawOverride) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(rawOverride);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      host === 'fikralab.vercel.app' &&
+      parsed.pathname === '/api/oauth/google/desktop-exchange'
+    ) {
+      return parsed;
+    }
+    if (
+      !app.isPackaged &&
+      parsed.protocol === 'http:' &&
+      (host === '127.0.0.1' || host === 'localhost') &&
+      parsed.pathname === '/api/oauth/google/desktop-exchange'
+    ) {
+      return parsed;
+    }
+  } catch {
+    // ignore malformed override and fall back to production URL
+  }
+  return fallback;
+}
+
+function exchangeGoogleOAuthCodeViaBackend(params: {
   code: string;
   codeVerifier: string;
   redirectUri: string;
   clientId: string;
-}): Promise<{ statusCode: number; body: GoogleTokenResponse }> {
+}): Promise<{ statusCode: number; body: DesktopExchangeApiResponse }> {
   return new Promise((resolve, reject) => {
-    const form = new URLSearchParams({
+    const targetUrl = resolveDesktopOAuthExchangeUrl();
+    const transport = targetUrl.protocol === 'http:' ? http : https;
+    const body = JSON.stringify({
       code: params.code,
-      client_id: params.clientId,
-      redirect_uri: params.redirectUri,
-      grant_type: 'authorization_code',
-      code_verifier: params.codeVerifier,
+      codeVerifier: params.codeVerifier,
+      redirectUri: params.redirectUri,
+      clientId: params.clientId,
     });
 
-    const body = form.toString();
-    const req = https.request(
-      GOOGLE_TOKEN_ENDPOINT,
+    const req = transport.request(
+      targetUrl,
       {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
           Accept: 'application/json',
         },
@@ -126,17 +224,32 @@ function exchangeGoogleOAuthCode(params: {
           const statusCode = res.statusCode ?? 0;
           const rawText = Buffer.concat(chunks).toString('utf8');
           try {
-            const parsed = JSON.parse(rawText) as GoogleTokenResponse;
+            const parsed = JSON.parse(rawText) as DesktopExchangeApiResponse;
+            if (!parsed || typeof parsed !== 'object') {
+              reject(
+                new Error(
+                  `Desktop OAuth exchange API returned unexpected JSON payload (HTTP ${statusCode}).`
+                )
+              );
+              return;
+            }
             resolve({ statusCode, body: parsed });
           } catch {
-            reject(new Error(`Google token endpoint returned non-JSON response (HTTP ${statusCode}).`));
+            const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+            const safeSnippet = sanitizeOAuthText(titleMatch ? titleMatch[1] : rawText.slice(0, 140));
+            const suffix = safeSnippet ? `: ${safeSnippet}` : '';
+            reject(
+              new Error(
+                `Desktop OAuth exchange API returned non-JSON response (HTTP ${statusCode}${suffix}).`
+              )
+            );
           }
         });
       }
     );
 
     req.setTimeout(TOKEN_REQUEST_TIMEOUT_MS, () => {
-      req.destroy(new Error('ETIMEDOUT: Google token exchange timed out.'));
+      req.destroy(new Error('ETIMEDOUT: Desktop OAuth exchange request timed out.'));
     });
 
     req.on('error', reject);
@@ -164,31 +277,43 @@ function isNetworkFailure(err: unknown): boolean {
   return /ETIMEDOUT|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up|network/i.test(msg);
 }
 
-function classifyTokenEndpointError(
-  tokens: GoogleTokenResponse,
+function classifyBackendExchangeError(
+  responseBody: DesktopExchangeApiResponse,
   statusCode: number
 ): { code: string; error: string } {
-  const errCode = (tokens.error || '').toLowerCase();
-  const desc = (tokens.error_description || '').trim();
+  const rawCode = typeof responseBody.code === 'string' ? responseBody.code.trim() : '';
+  const safeError = sanitizeOAuthText(responseBody.error || '');
+  const summary =
+    safeError ||
+    `[HTTP ${statusCode > 0 ? statusCode : 'error'}] Desktop OAuth token exchange did not succeed.`;
 
   if (
-    errCode === 'invalid_client' ||
-    errCode === 'unauthorized_client' ||
-    errCode === 'redirect_uri_mismatch' ||
-    /client_secret is missing/i.test(desc)
+    rawCode === 'desktop-oauth-invalid-config' ||
+    rawCode === 'desktop-oauth-server-unconfigured'
   ) {
-    const detail = /client_secret is missing/i.test(desc)
-      ? 'Google rejected the token exchange because this OAuth Client ID requires a client_secret. Ensure FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID is a secretless Google Cloud "Desktop app" / PKCE public OAuth Client ID (not a Web application client).'
-      : desc || `Invalid OAuth client configuration (${errCode || `HTTP ${statusCode}`}).`;
     return {
       code: 'desktop-oauth-invalid-config',
-      error: detail,
+      error: summary,
+    };
+  }
+
+  if (rawCode === 'oauth-email-unverified') {
+    return {
+      code: 'oauth-email-unverified',
+      error: summary,
+    };
+  }
+
+  if (rawCode === 'oauth-network-error') {
+    return {
+      code: 'oauth-network-error',
+      error: summary,
     };
   }
 
   return {
     code: 'oauth-token-failed',
-    error: desc || tokens.error || `Google token exchange failed (HTTP ${statusCode}).`,
+    error: summary,
   };
 }
 
@@ -211,9 +336,9 @@ function renderCallbackPage(title: string, subtitle: string, ok: boolean): strin
 </head>
 <body>
   <div class="card">
-    <div class="badge">${badge}</div>
-    <h1>${title}</h1>
-    <p>${subtitle}</p>
+    <div class="badge">${escapeHtml(badge)}</div>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(subtitle)}</p>
   </div>
 </body>
 </html>`;
@@ -265,6 +390,7 @@ export function runNativeGoogleOAuthFlow(params: {
     const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
 
     let settled = false;
+    let boundRedirectUri = '';
     let timeoutHandle: NodeJS.Timeout | null = null;
     let server: http.Server | null = null;
 
@@ -351,6 +477,8 @@ export function runNativeGoogleOAuthFlow(params: {
       const code = reqUrl.searchParams.get('code');
 
       if (oauthError) {
+        const safeErr = sanitizeOAuthText(oauthError);
+        const safeDesc = sanitizeOAuthText(oauthErrorDescription || '');
         const lowerErr = oauthError.toLowerCase();
         const mappedCode =
           lowerErr === 'access_denied'
@@ -366,6 +494,9 @@ export function runNativeGoogleOAuthFlow(params: {
                 ? 'oauth-access-blocked'
                 : 'oauth-failed';
 
+        const detailMessage =
+          safeErr && safeDesc ? `${safeErr}: ${safeDesc}` : safeDesc || safeErr || 'OAuth authorization failed.';
+
         sendCallbackHtml(
           res,
           400,
@@ -376,7 +507,7 @@ export function runNativeGoogleOAuthFlow(params: {
         finish({
           ok: false,
           code: mappedCode,
-          error: oauthErrorDescription || oauthError,
+          error: detailMessage,
         });
         return;
       }
@@ -397,19 +528,32 @@ export function runNativeGoogleOAuthFlow(params: {
         return;
       }
 
+      if (!boundRedirectUri) {
+        sendCallbackHtml(
+          res,
+          500,
+          'Sign-in session error',
+          'The local loopback redirect URI was unavailable. Please close this tab and try signing in again.',
+          false
+        );
+        finish({
+          ok: false,
+          code: 'oauth-server-error',
+          error: 'Loopback redirect URI was not initialized before token exchange.',
+        });
+        return;
+      }
+
       try {
-        const addr = server?.address();
-        const port = addr && typeof addr !== 'string' ? addr.port : 0;
-        const redirectUri = `http://127.0.0.1:${port}/oauth2/callback`;
-        const { statusCode, body: tokens } = await exchangeGoogleOAuthCode({
+        const { statusCode, body: tokens } = await exchangeGoogleOAuthCodeViaBackend({
           code,
           codeVerifier,
-          redirectUri,
+          redirectUri: boundRedirectUri,
           clientId: params.clientId,
         });
 
-        if (!tokens.id_token) {
-          const classified = classifyTokenEndpointError(tokens, statusCode);
+        if (statusCode >= 400 || !tokens.ok || !tokens.idToken) {
+          const classified = classifyBackendExchangeError(tokens, statusCode);
           sendCallbackHtml(
             res,
             400,
@@ -425,7 +569,7 @@ export function runNativeGoogleOAuthFlow(params: {
           return;
         }
 
-        const payload = decodeJwtPayload(tokens.id_token);
+        const payload = decodeJwtPayload(tokens.idToken);
         const tokenNonce = typeof payload?.nonce === 'string' ? payload.nonce : '';
         if (!tokenNonce || !timingSafeEqualUtf8(nonce, tokenNonce)) {
           sendCallbackHtml(
@@ -489,11 +633,12 @@ export function runNativeGoogleOAuthFlow(params: {
         );
         finish({
           ok: true,
-          idToken: tokens.id_token,
-          accessToken: tokens.access_token,
+          idToken: tokens.idToken,
+          accessToken: tokens.accessToken,
         });
       } catch (err) {
         const networkErr = isNetworkFailure(err);
+        const safeErrMessage = sanitizeOAuthText(err instanceof Error ? err.message : String(err));
         sendCallbackHtml(
           res,
           502,
@@ -504,7 +649,7 @@ export function runNativeGoogleOAuthFlow(params: {
         finish({
           ok: false,
           code: networkErr ? 'oauth-network-error' : 'oauth-token-failed',
-          error: err instanceof Error ? err.message : 'Token exchange failed.',
+          error: safeErrMessage || 'Token exchange failed.',
         });
       }
     });
@@ -513,21 +658,21 @@ export function runNativeGoogleOAuthFlow(params: {
       finish({
         ok: false,
         code: 'oauth-server-error',
-        error: err.message,
+        error: sanitizeOAuthText(err.message) || 'Loopback callback server error.',
       });
     });
 
     server.listen(0, '127.0.0.1', async () => {
       const addr = server?.address();
-      if (!addr || typeof addr === 'string') {
+      if (!addr || typeof addr === 'string' || addr.port <= 0) {
         finish({ ok: false, code: 'oauth-server-error', error: 'Failed to bind loopback callback port.' });
         return;
       }
 
-      const redirectUri = `http://127.0.0.1:${addr.port}/oauth2/callback`;
+      boundRedirectUri = `http://127.0.0.1:${addr.port}/oauth2/callback`;
       const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
       authUrl.searchParams.set('client_id', params.clientId);
-      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('redirect_uri', boundRedirectUri);
       authUrl.searchParams.set('response_type', 'code');
       authUrl.searchParams.set('scope', 'openid email profile');
       authUrl.searchParams.set('state', state);
@@ -552,7 +697,7 @@ export function runNativeGoogleOAuthFlow(params: {
         finish({
           ok: false,
           code: 'oauth-browser-error',
-          error: err instanceof Error ? err.message : 'Unable to open system browser.',
+          error: sanitizeOAuthText(err instanceof Error ? err.message : '') || 'Unable to open system browser.',
         });
       }
     });

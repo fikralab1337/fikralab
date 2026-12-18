@@ -115,12 +115,17 @@ jobs:
       - name: Verify Desktop OAuth config in build-env.json
         shell: bash
         run: |
-          node -e "const env = require('./dist-electron/build-env.json'); console.log('Desktop OAuth Client ID embedded:', Boolean(env.googleDesktopClientId)); if (!env.googleDesktopClientId) { console.log('::warning::FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID secret/variable is not set; desktop Google Sign-In will be disabled in this build.'); }"
+          node scripts/verify-desktop-oauth.mjs
+          node -e "const env = require('./dist-electron/build-env.json'); if (!env.googleDesktopClientId) { console.log('::warning::FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID secret/variable is not set; desktop Google Sign-In will be disabled in this build.'); }"
 
       - name: Package production desktop installers
         env:
           NODE_ENV: production
         run: npx electron-builder ${{ matrix.builder_flags }} --config electron-builder.yml --publish never
+
+      - name: Verify Desktop OAuth config inside packaged app.asar
+        shell: bash
+        run: node scripts/verify-desktop-oauth.mjs --require-packaged
 
       - name: List generated release files
         shell: bash

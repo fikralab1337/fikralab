@@ -496,28 +496,52 @@ ipcMain.handle('fikralab:open-external', async (event, url: string) => {
   await shell.openExternal(trusted.toString());
 });
 
-function getBakedDesktopGoogleClientId(): string {
+interface BakedBuildEnv {
+  googleDesktopClientId: string;
+  webOAuthClientIdSha256: string;
+}
+
+function getBakedDesktopBuildEnv(): BakedBuildEnv {
   try {
     const raw = fs.readFileSync(path.join(__dirname, 'build-env.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { googleDesktopClientId?: unknown };
-    return typeof parsed.googleDesktopClientId === 'string'
-      ? parsed.googleDesktopClientId.trim()
-      : '';
+    const parsed = JSON.parse(raw) as {
+      googleDesktopClientId?: unknown;
+      webOAuthClientIdSha256?: unknown;
+    };
+    return {
+      googleDesktopClientId:
+        typeof parsed.googleDesktopClientId === 'string'
+          ? parsed.googleDesktopClientId.trim()
+          : '',
+      webOAuthClientIdSha256:
+        typeof parsed.webOAuthClientIdSha256 === 'string'
+          ? parsed.webOAuthClientIdSha256.trim()
+          : '',
+    };
   } catch {
-    return '';
+    return { googleDesktopClientId: '', webOAuthClientIdSha256: '' };
   }
 }
 
 ipcMain.handle('fikralab:google-sign-in', async (event) => {
   assertTrustedIpcSender(event);
-  const resolved = resolveDesktopGoogleClientId(getBakedDesktopGoogleClientId());
+  const buildEnv = getBakedDesktopBuildEnv();
+  const resolved = resolveDesktopGoogleClientId(
+    buildEnv.googleDesktopClientId,
+    buildEnv.webOAuthClientIdSha256
+  );
   if (!resolved.ok) {
+    console.warn(`[FikraLab OAuth] Desktop Google Sign-In unavailable (${resolved.code}).`);
     return {
       ok: false,
       code: resolved.code,
       error: resolved.error,
     };
   }
+
+  console.info(
+    `[FikraLab OAuth] Starting loopback PKCE flow (client=${resolved.maskedClientId}, fp=${resolved.fingerprint}, source=${resolved.source}).`
+  );
 
   return runNativeGoogleOAuthFlow({
     clientId: resolved.clientId,

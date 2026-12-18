@@ -64,9 +64,34 @@ const WEB_LAST_SESSION_KEY = 'fikralab.lastSession.v1';
 const SAFE_UID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
 let verificationHandshakeDepth = 0;
+let handshakeWaiters: Array<() => void> = [];
 
 export function isVerificationHandshakeActive(): boolean {
   return verificationHandshakeDepth > 0;
+}
+
+export function waitForVerificationHandshake(): Promise<void> {
+  if (verificationHandshakeDepth === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    handshakeWaiters.push(resolve);
+  });
+}
+
+function beginVerificationHandshake(): void {
+  verificationHandshakeDepth += 1;
+}
+
+function endVerificationHandshake(): void {
+  verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+  if (verificationHandshakeDepth === 0 && handshakeWaiters.length > 0) {
+    const waiters = handshakeWaiters;
+    handshakeWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
+  }
 }
 
 function sanitizeCachedOfflineProfile(raw: unknown): UserProfile | null {
@@ -198,7 +223,7 @@ function mapDesktopOAuthError(
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  verificationHandshakeDepth += 1;
+  beginVerificationHandshake();
   try {
     const bridge = getDesktopBridge();
     let user: User;
@@ -237,7 +262,7 @@ export async function signInWithGoogle(): Promise<User> {
     await activeUser.getIdToken(true).catch(() => undefined);
     return activeUser;
   } finally {
-    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+    endVerificationHandshake();
   }
 }
 
@@ -256,7 +281,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     );
   }
 
-  verificationHandshakeDepth += 1;
+  beginVerificationHandshake();
   try {
     const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
     await result.user.reload().catch(() => undefined);
@@ -286,7 +311,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     await activeUser.getIdToken(true).catch(() => undefined);
     return activeUser;
   } finally {
-    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+    endVerificationHandshake();
   }
 }
 
@@ -308,7 +333,7 @@ export async function signUpWithEmail(
     );
   }
 
-  verificationHandshakeDepth += 1;
+  beginVerificationHandshake();
   try {
     const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
     const cleanName = fullName.trim().slice(0, 160);
@@ -331,7 +356,7 @@ export async function signUpWithEmail(
       email: cleanEmail,
     };
   } finally {
-    verificationHandshakeDepth = Math.max(0, verificationHandshakeDepth - 1);
+    endVerificationHandshake();
   }
 }
 

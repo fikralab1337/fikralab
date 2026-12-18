@@ -7,15 +7,12 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Globe,
   KeyRound,
   Loader2,
   Lock,
   Mail,
   Monitor,
-  Moon,
   ShieldAlert,
-  Sun,
   User,
   WifiOff,
   X,
@@ -23,13 +20,11 @@ import {
 import { isOfficialGmailAddress, normalizeEmailAddress } from '../core/emailPolicy';
 import { isElectronRuntime } from '../core/platform';
 import { useTheme } from '../core/theme';
-import type { LanguageCode, ThemeMode } from '../core/types';
+import type { ThemeMode } from '../core/types';
 import { useI18n } from '../i18n';
-import { SUPPORTED_LANGUAGES } from '../i18n/types';
 import type { FirebaseConnectionStatus } from '../services/firebase/config';
 import { BrandLogo } from '../components/BrandLogo';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import { useWindowTitlebarActive } from '../components/WindowTitlebar';
 import { DesktopDownloadScreen } from './DesktopDownloadScreen';
 
 export type AuthViewMode = 'signin' | 'signup' | 'reset';
@@ -439,8 +434,8 @@ export function AuthScreen({
   onResetPassword,
   onClearAuthError,
 }: AuthScreenProps) {
-  const { t, language, setLanguage } = useI18n();
-  const { theme, setTheme } = useTheme();
+  const { t } = useI18n();
+  const { theme } = useTheme();
 
   const [mode, setMode] = useState<AuthViewMode>('signin');
   const [fullName, setFullName] = useState('');
@@ -455,7 +450,6 @@ export function AuthScreen({
   const [shakeCount, setShakeCount] = useState(0);
   const [desktopModalOpen, setDesktopModalOpen] = useState(false);
   const isElectron = isElectronRuntime();
-  const titlebarActive = useWindowTitlebarActive();
 
   useEffect(() => {
     if (!desktopModalOpen) return;
@@ -603,69 +597,6 @@ export function AuthScreen({
               <WifiOff className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden md:inline">{t.app.offlineModeLabel}</span>
             </span>
-          )}
-
-          {/* Language Selector */}
-          <div className="relative inline-flex items-center">
-            <Globe className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 absolute start-2.5 pointer-events-none" />
-            <select
-              aria-label={t.nav.languageLabel}
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-              className="min-h-[36px] ps-7 pe-2.5 py-1 text-xs font-semibold uppercase rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-colors"
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.code.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {!titlebarActive && (
-            <>
-              {/* Mobile Light/Dark Toggle */}
-              <button
-                type="button"
-                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                aria-label={theme === 'dark' ? t.settings.themeLight : t.settings.themeDark}
-                className="sm:hidden min-h-[36px] min-w-[36px] p-2 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm text-slate-700 dark:text-amber-400 flex items-center justify-center transition-colors"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-
-              {/* Tablet / Laptop Segmented Light/Dark Switch */}
-              <div className="hidden sm:inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setTheme('light')}
-                  aria-label={t.settings.themeLight}
-                  aria-pressed={theme === 'light'}
-                  className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                    theme === 'light'
-                      ? 'bg-amber-500 text-slate-950 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden lg:inline">{t.settings.themeLight}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('dark')}
-                  aria-label={t.settings.themeDark}
-                  aria-pressed={theme === 'dark'}
-                  className={`min-h-[30px] px-2 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                    theme === 'dark'
-                      ? 'bg-slate-800 text-amber-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden lg:inline">{t.settings.themeDark}</span>
-                </button>
-              </div>
-            </>
           )}
 
           {!isElectron && (

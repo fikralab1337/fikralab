@@ -17,11 +17,15 @@ export function UpdatePromptBanner() {
   const isElectron = isElectronRuntime();
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
+  if (!isElectron) {
+    return null;
+  }
+
   const activeKey = `${updater.status}:${updater.latestVersion || ''}:${updater.latestBuildId || ''}`;
   const isVisibleStatus =
     updater.status === 'ready' ||
     updater.status === 'available' ||
-    (isElectron && updater.status === 'downloading');
+    updater.status === 'downloading';
 
   useEffect(() => {
     // Re-open automatically if status transitions to 'ready'

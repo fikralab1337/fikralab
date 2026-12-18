@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,24 @@ function normalizeClientId(raw) {
     value = value.slice(1, -1).trim();
   }
   return value;
+}
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function maskGoogleClientId(clientId) {
+  const clean = normalizeClientId(clientId);
+  if (!clean) return '(not-set)';
+  const dashIdx = clean.indexOf('-');
+  const suffix = '.apps.googleusercontent.com';
+  if (dashIdx > 0 && clean.toLowerCase().endsWith(suffix)) {
+    const projectPrefix = clean.slice(0, dashIdx);
+    const body = clean.slice(dashIdx + 1, clean.length - suffix.length);
+    const tail = body.length > 4 ? body.slice(-4) : body;
+    return `${projectPrefix}-***${tail}${suffix}`;
+  }
+  return clean.length > 8 ? `***${clean.slice(-6)}` : '***';
 }
 
 const GOOGLE_CLIENT_ID_REGEX = /^\d{6,}-[a-z0-9._-]+\.apps\.googleusercontent\.com$/i;
@@ -70,23 +89,30 @@ const buildSuffix = [runNumber ? `r${runNumber}` : '', commitSha || String(built
   .join('.');
 const buildId = `${appVersion}+${buildSuffix}`;
 
-if (googleDesktopClientId && !GOOGLE_CLIENT_ID_REGEX.test(googleDesktopClientId)) {
-  console.warn(
-    '[electron:compile] Warning: FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID does not match the expected Google OAuth Client ID format (*.apps.googleusercontent.com).'
+let webOAuthClientId = '';
+try {
+  const firebaseCfg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
   );
-} else if (googleDesktopClientId) {
-  try {
-    const firebaseCfg = JSON.parse(
-      fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
-    );
-    if (firebaseCfg.oAuthClientId && firebaseCfg.oAuthClientId === googleDesktopClientId) {
-      console.warn(
-        '[electron:compile] Warning: FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID matches the Firebase Web oAuthClientId. Make sure to use a Google Cloud "Desktop app" OAuth Client ID for loopback sign-in.'
-      );
-    }
-  } catch {
-    // ignore missing firebase config during isolated compile
-  }
+  webOAuthClientId = normalizeClientId(firebaseCfg.oAuthClientId);
+} catch {
+  // ignore missing firebase config during isolated compile
+}
+
+const webOAuthClientIdSha256 = webOAuthClientId ? sha256Hex(webOAuthClientId) : '';
+
+if (googleDesktopClientId && !GOOGLE_CLIENT_ID_REGEX.test(googleDesktopClientId)) {
+  console.error(
+    '[electron:compile] Error: FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID does not match the expected Google OAuth Client ID format (*.apps.googleusercontent.com).'
+  );
+  process.exit(1);
+}
+
+if (googleDesktopClientId && webOAuthClientId && googleDesktopClientId === webOAuthClientId) {
+  console.error(
+    '[electron:compile] Error: FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID matches the Firebase Web oAuthClientId. Use the separate Google Cloud "Desktop app" OAuth Client ID.'
+  );
+  process.exit(1);
 }
 
 const outDir = path.resolve(process.cwd(), 'dist-electron');
@@ -107,6 +133,7 @@ fs.writeFileSync(
       builtAt,
       builtAtMs,
       googleDesktopClientId,
+      webOAuthClientIdSha256,
     },
     null,
     2
@@ -117,9 +144,10 @@ fs.writeFileSync(
 console.log(`[electron:compile] Build ID: ${buildId}`);
 
 if (googleDesktopClientId) {
-  const prefix = googleDesktopClientId.split('-')[0] || 'configured';
+  const desktopFp = sha256Hex(googleDesktopClientId).slice(0, 8);
+  const webFp = webOAuthClientIdSha256 ? webOAuthClientIdSha256.slice(0, 8) : 'none';
   console.log(
-    `[electron:compile] Embedded FIKRALAB_GOOGLE_DESKTOP_CLIENT_ID (${prefix}-...apps.googleusercontent.com) into dist-electron/build-env.json`
+    `[electron:compile] Embedded Desktop OAuth Client ID (${maskGoogleClientId(googleDesktopClientId)}, fp:${desktopFp}, distinctFromWeb:${desktopFp !== webFp}) into dist-electron/build-env.json`
   );
 } else {
   console.log(
